@@ -466,6 +466,50 @@ export function createDb(dbPath, opts = {}) {
       db.exec('ALTER TABLE debt_ledger ADD COLUMN repays_entry_id INTEGER REFERENCES debt_ledger(id) ON DELETE SET NULL');
     }
     db.exec('CREATE INDEX IF NOT EXISTS idx_debt_ledger_repays ON debt_ledger (repays_entry_id)');
+
+    // 020: ТӨСӨЛ (projects) — амьдралын нэг эвентийн "дугтуй" ------------------
+    // Аялал, хурим, засвар г.м. ЭХЛЭЛ-ТӨГСГӨЛТЭЙ эвентийн зардал нь сарын
+    // урсгалын дундажийг гуйвуулдаг: 3 сая₮-ийн аялал нь тухайн сарын "Тээвэр"
+    // ба "Гадуур хооллолт"-ыг утгагүй болгоно. Тиймээс төсөлд харьяалагдсан
+    // гүйлгээ нь САРЫН УРСГАЛААС БҮХЭЛДЭЭ гарч, зөвхөн төслийн ӨӨРИЙН
+    // ашиг/алдагдалд (P&L) тоологдоно.
+    //
+    // ⚠️ ТӨСӨЛ нь АНГИЛАЛ БИШ. Гүйлгээний `category` нь ХЭВЭЭР үлдэнэ —
+    //    хоёр нь ОРТОГОНАЛ хэмжүүр (аялалын хоол нь "Гадуур хооллолт" хэвээр,
+    //    зүгээр л сарын урсгалд БИШ, төсөлд тоологдоно). Тиймээс тусдаа
+    //    хүснэгт + тусдаа багана; `category_overrides`-той ХОЛБООГҮЙ.
+    // ⚠️ Кардиналь: гүйлгээ ХАМГИЙН ИХДЭЭ НЭГ төсөлд харьяалагдана (1:1) —
+    //    join хүснэгт ҮГҮЙ, зүгээр л nullable багана.
+    // ⚠️ ★★ ҮЛДЭГДЭЛ АРИУН: `project_id` нь 015/016-гийн `excluded_*`-тай ЯГ
+    //    ИЖИЛ заагтай — ЗӨВХӨН getSummary/getMonthly/getByCategory/getCycleSpend
+    //    дээр шүүгдэнэ. getBalanceAnchor/getCurrentBalance/getDailyTxnStats/
+    //    getDailyTransactionRows/balanceHistory.js ХЭЗЭЭ Ч хөндөгдөхгүй: мөнгө
+    //    дансаснаас БОДИТООР гарсан тул `account_balance` түүнийг тусгасаар байна.
+    //    listTransactions ч шүүгдэхгүй — хэрэглэгч мөрөө хараад салгаж чадах ёстой.
+    // ⚠️ Nullable, DEFAULT NULL, **BACKFILL ХИЙХГҮЙ** — 012/017/018-тай ижил
+    //    философи: одоо байгаа БҮХ мөр `project_id IS NULL` (= сарын урсгал).
+    db.exec(`CREATE TABLE IF NOT EXISTS projects (
+      id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id             INTEGER NOT NULL REFERENCES users(id),
+      name                TEXT NOT NULL,
+      status              TEXT NOT NULL DEFAULT 'planning'
+                            CHECK (status IN ('planning','active','closed')),
+      planned_expense_mnt REAL,
+      planned_income_mnt  REAL,
+      start_date          TEXT,
+      end_date            TEXT,
+      note                TEXT,
+      created_at          TEXT NOT NULL DEFAULT (datetime('now')))`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_projects_user ON projects (user_id)');
+
+    // ON DELETE SET NULL нь ХАМГААЛАЛТЫН тор — гэрээ нь БИШ. deleteProject нь
+    // нэг транзакцид гүйлгээнүүдийг ТОДОРХОЙ салгаад дараа нь устгана
+    // (deleteDebtEntry-ийн ЯГ ТЭР загвар). ALTER TABLE-ээр FK-тай багана нэмэх
+    // нь DEFAULT NULL үед хүчинтэй — миграц 019 (repays_entry_id) баталсан.
+    if (!hasColumn('transactions', 'project_id')) {
+      db.exec('ALTER TABLE transactions ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_txn_project ON transactions (project_id)');
   }
   migrate();
 
@@ -631,11 +675,17 @@ export function createDb(dbPath, opts = {}) {
    *   дүн нь NET_AMOUNT-аар багасна.
    *   listTransactions нь үүнийг ДАМЖУУЛАХГҮЙ: хэрэглэгч хасагдсан мөрөө жагсаалтдаа
    *   БҮТЭН дүнгээр хараад удирдах боломжтой байх ёстой (net хийхгүй).
+   *
+   *   ⚠️ 020: budgetOnly нь ТӨСЛИЙН мөрийг (project_id IS NOT NULL) БАС хасна —
+   *   тэдгээр нь сарын урсгалд БИШ, төслийн өөрийн P&L-д амьдардаг. Энэ шүүлт
+   *   ЗААВАЛ `if (budgetOnly)` дотор байх ёстой: buildWhere-ийн ДЭЭД талд
+   *   гаргавал listTransactions ч шүүгдэж, төслийн гүйлгээ Бүртгэл хүснэгтээс
+   *   алга болж, хэрэглэгч түүнийг САЛГАХ БОЛОМЖГҮЙ болно.
    */
   function buildWhere(userId, { from, to, category, type, q, minAmount, maxAmount, status, budgetOnly } = {}) {
     const where = ['user_id = ?'];
     const params = [userId];
-    if (budgetOnly) where.push('excluded_from_budget = 0');
+    if (budgetOnly) where.push('excluded_from_budget = 0', 'project_id IS NULL');
     if (from) { where.push('txn_date >= ?'); params.push(from); }
     if (to) { where.push('txn_date <= ?'); params.push(to); }
     if (category) {
@@ -691,6 +741,7 @@ export function createDb(dbPath, opts = {}) {
              COALESCE(SUM(CASE WHEN type='income'  THEN ${NET_AMOUNT} ELSE 0 END),0) AS income,
              COUNT(*) AS count
       FROM transactions WHERE user_id = ? AND txn_date IS NOT NULL AND excluded_from_budget = 0
+            AND project_id IS NULL
       GROUP BY ym ORDER BY ym DESC LIMIT ?`).all(userId, Math.min(Math.max(Number(months) || 12, 1), 60));
     return rows.reverse().map((r) => ({ month: r.ym, expense: Number(r.expense), income: Number(r.income), count: Number(r.count) }));
   }
@@ -711,13 +762,15 @@ export function createDb(dbPath, opts = {}) {
              COUNT(*) AS count, COALESCE(SUM(${NET_AMOUNT}),0) AS total
       FROM transactions
       WHERE user_id=? AND type='expense' AND txn_date IS NOT NULL
-            AND substr(txn_date,1,7)=? AND excluded_from_budget = 0
+            AND substr(txn_date,1,7)=? AND excluded_from_budget = 0 AND project_id IS NULL
       GROUP BY 1 ORDER BY total DESC`).all(userId, m)
       .map((r) => ({ category: r.category, total: Number(r.total), count: Number(r.count) }));
     const exp = db.prepare(`SELECT COALESCE(SUM(${NET_AMOUNT}),0) AS t FROM transactions
-      WHERE user_id=? AND type='expense' AND txn_date IS NOT NULL AND substr(txn_date,1,7)=? AND excluded_from_budget = 0`).get(userId, m).t;
+      WHERE user_id=? AND type='expense' AND txn_date IS NOT NULL AND substr(txn_date,1,7)=?
+            AND excluded_from_budget = 0 AND project_id IS NULL`).get(userId, m).t;
     const inc = db.prepare(`SELECT COALESCE(SUM(${NET_AMOUNT}),0) AS t FROM transactions
-      WHERE user_id=? AND type='income' AND txn_date IS NOT NULL AND substr(txn_date,1,7)=? AND excluded_from_budget = 0`).get(userId, m).t;
+      WHERE user_id=? AND type='income' AND txn_date IS NOT NULL AND substr(txn_date,1,7)=?
+            AND excluded_from_budget = 0 AND project_id IS NULL`).get(userId, m).t;
     return { month: m, byCategory, totalExpense: Number(exp), totalIncome: Number(inc) };
   }
 
@@ -736,6 +789,7 @@ export function createDb(dbPath, opts = {}) {
       FROM transactions
       WHERE user_id=? AND type='expense' AND txn_date IS NOT NULL
             AND txn_date >= ? AND txn_date < ? AND excluded_from_budget = 0
+            AND project_id IS NULL
       GROUP BY cat`).all(userId, startYmd, endYmd);
     let unclassified = 0;
     const byCategory = [];
@@ -747,7 +801,7 @@ export function createDb(dbPath, opts = {}) {
     const totalSpend = byCategory.reduce((s, r) => s + r.spent, 0) + unclassified;
     const actualIncome = Number(db.prepare(`SELECT COALESCE(SUM(${NET_AMOUNT}),0) t FROM transactions
       WHERE user_id=? AND type='income' AND txn_date IS NOT NULL AND txn_date >= ? AND txn_date < ?
-            AND excluded_from_budget = 0`)
+            AND excluded_from_budget = 0 AND project_id IS NULL`)
       .get(userId, startYmd, endYmd).t);
     return { byCategory, unclassified, totalSpend, actualIncome };
   }
@@ -1610,6 +1664,181 @@ export function createDb(dbPath, opts = {}) {
     });
   }
 
+  // ===================== ТӨСӨЛ (projects, per-user) =====================
+  //  Амьдралын нэг эвентийн "дугтуй" (аялал/хурим/засвар). Гүйлгээ нь ангиллаа
+  //  ХАДГАЛСААР төсөлд харьяалагдана — хоёр нь ортогонал (миграц 020).
+  //
+  //  ★ P&L-ийн ХОЁР ТОГТМОЛ ДҮРЭМ:
+  //   1) БҮТЭН `amount` ашиглана — NET_AMOUNT (excluded_amount) БИШ. Төсөл тэр
+  //      мөнгийг БОДИТООР зарцуулсан; өрийн дэвтэр нь "хэн хэнд өртэй"-г ТУСДАА
+  //      хөтөлдөг тул төслийн зардлыг багасгах ёсгүй. (Тиймээс энд NET_AMOUNT-ыг
+  //      ХЭЗЭЭ Ч бүү оруул — тэр нь сарын урсгалын ертөнцийнх.)
+  //   2) ВАЛЮТ ТУС БҮРЭЭР — manual_ledger/debt_ledger-ийн ЯГ ТЭР философи:
+  //      backend ХЭЗЭЭ Ч хөрвүүлэхгүй, MNT ба EUR-ыг нэг тоонд НИЙЛҮҮЛЭХГҮЙ.
+  //      MNT нь толгойн дүн (headline), бусад валют тусдаа мөрөөр гарна.
+  //  Орлого/зарлагын чиглэл нь `type` ('expense'|'income') — систем даяарх
+  //  ганц механизм (amount ҮРГЭЛЖ эерэг).
+
+  const PROJECT_COLS = `id, user_id, name, status, planned_expense_mnt, planned_income_mnt,
+                        start_date, end_date, note, created_at`;
+
+  const _mapProject = (r) => (r ? {
+    id: Number(r.id),
+    name: r.name,
+    status: r.status,
+    plannedExpenseMnt: r.planned_expense_mnt == null ? null : Number(r.planned_expense_mnt),
+    plannedIncomeMnt: r.planned_income_mnt == null ? null : Number(r.planned_income_mnt),
+    startDate: r.start_date ?? null,
+    endDate: r.end_date ?? null,
+    note: r.note ?? null,
+    createdAt: r.created_at,
+  } : null);
+
+  const _getProject = db.prepare(`SELECT ${PROJECT_COLS} FROM projects WHERE id=? AND user_id=?`);
+  const _listProjects = db.prepare(`SELECT ${PROJECT_COLS} FROM projects WHERE user_id=?
+    ORDER BY created_at DESC, id DESC`);
+
+  // Валют × төслийн бодит дүн. ⚠️ БҮТЭН amount (дүрэм 1), валютаар бүлэглэсэн
+  // (дүрэм 2). project_id IS NOT NULL → зөвхөн төсөлд харьяалагдсан мөр.
+  const _projectActuals = db.prepare(`
+    SELECT project_id,
+           COALESCE(currency, 'MNT') AS currency,
+           COALESCE(SUM(CASE WHEN type='expense' THEN amount ELSE 0 END), 0) AS expense,
+           COALESCE(SUM(CASE WHEN type='income'  THEN amount ELSE 0 END), 0) AS income,
+           COUNT(*) AS cnt
+    FROM transactions
+    WHERE user_id = ? AND project_id IS NOT NULL
+    GROUP BY project_id, currency`);
+
+  /** Нэг төслийн валют бүрийн мөр → { actual (MNT толгой), actualByCurrency, txnCount }. */
+  function _shapeActuals(rows) {
+    const byCurrency = rows
+      .map((r) => ({
+        currency: r.currency,
+        expense: Number(r.expense),
+        income: Number(r.income),
+        net: Number(r.income) - Number(r.expense),
+        count: Number(r.cnt),
+      }))
+      .sort((a, b) => (a.currency === 'MNT' ? -1 : b.currency === 'MNT' ? 1 : a.currency.localeCompare(b.currency)));
+    // Толгойн дүн = MNT. Мөр байхгүй бол тэг (хуурамч тоо БИШ — бодитоор 0 зарцуулсан).
+    const mnt = byCurrency.find((c) => c.currency === 'MNT');
+    return {
+      actual: mnt
+        ? { currency: 'MNT', expense: mnt.expense, income: mnt.income, net: mnt.net }
+        : { currency: 'MNT', expense: 0, income: 0, net: 0 },
+      actualByCurrency: byCurrency,
+      txnCount: byCurrency.reduce((s, c) => s + c.count, 0),
+    };
+  }
+
+  /** Бүх төсөл + тус бүрийн бодит P&L (нэг query-ээр, N+1 үүсгэхгүй). */
+  function listProjects(userId) {
+    const actualsByProject = new Map();
+    for (const r of _projectActuals.all(userId)) {
+      const key = Number(r.project_id);
+      if (!actualsByProject.has(key)) actualsByProject.set(key, []);
+      actualsByProject.get(key).push(r);
+    }
+    return _listProjects.all(userId).map((p) => ({
+      ..._mapProject(p),
+      ..._shapeActuals(actualsByProject.get(Number(p.id)) || []),
+    }));
+  }
+
+  const _projectTxns = db.prepare(`SELECT * FROM transactions
+    WHERE user_id=? AND project_id=? ORDER BY txn_date DESC, id DESC`);
+
+  /** Нэг төсөл + харьяалагдсан гүйлгээ + P&L. Олдохгүй бол null. */
+  function getProject(userId, id) {
+    const row = _getProject.get(id, userId);
+    if (!row) return null;
+    const rows = _projectTxns.all(userId, id);
+    const actualRows = _projectActuals.all(userId).filter((r) => Number(r.project_id) === Number(id));
+    return {
+      ..._mapProject(row),
+      ..._shapeActuals(actualRows),
+      transactions: attachOverrideInfo(userId, rows),
+    };
+  }
+
+  const _insertProject = db.prepare(`
+    INSERT INTO projects (user_id, name, status, planned_expense_mnt, planned_income_mnt,
+                          start_date, end_date, note, created_at)
+    VALUES (@user_id, @name, @status, @planned_expense, @planned_income,
+            @start_date, @end_date, @note, datetime('now'))`);
+
+  function addProject(userId, p) {
+    const res = _insertProject.run({
+      user_id: userId,
+      name: String(p.name).trim(),
+      status: p.status || 'planning',
+      planned_expense: p.plannedExpenseMnt ?? null,
+      planned_income: p.plannedIncomeMnt ?? null,
+      start_date: p.startDate ?? null,
+      end_date: p.endDate ?? null,
+      note: p.note ?? null,
+    });
+    return getProject(userId, Number(res.lastInsertRowid));
+  }
+
+  /** Засах — өгсөн талбарыг Л шинэчилнэ (undefined-д ГАР ХҮРЭХГҮЙ). */
+  function updateProject(userId, id, patch) {
+    const cur = _getProject.get(id, userId);
+    if (!cur) return null;
+    const next = {
+      name: patch.name !== undefined ? String(patch.name).trim() : cur.name,
+      status: patch.status !== undefined ? patch.status : cur.status,
+      planned_expense: patch.plannedExpenseMnt !== undefined ? patch.plannedExpenseMnt : cur.planned_expense_mnt,
+      planned_income: patch.plannedIncomeMnt !== undefined ? patch.plannedIncomeMnt : cur.planned_income_mnt,
+      start_date: patch.startDate !== undefined ? patch.startDate : cur.start_date,
+      end_date: patch.endDate !== undefined ? patch.endDate : cur.end_date,
+      note: patch.note !== undefined ? patch.note : cur.note,
+    };
+    db.prepare(`UPDATE projects SET name=@name, status=@status,
+        planned_expense_mnt=@planned_expense, planned_income_mnt=@planned_income,
+        start_date=@start_date, end_date=@end_date, note=@note
+      WHERE id=@id AND user_id=@user_id`).run({ ...next, id, user_id: userId });
+    return getProject(userId, id);
+  }
+
+  /**
+   * Төсөл устгах. ⚠️ Гүйлгээ ХЭЗЭЭ Ч устахгүй — зөвхөн салгагдаж (project_id=NULL)
+   * САРЫН УРСГАЛД БУЦАЖ ОРНО. FK-ийн ON DELETE SET NULL нь хамгаалалтын тор л
+   * бөгөөд гэрээ нь ЭНЭ ТОДОРХОЙ салгалт (deleteDebtEntry-ийн ижил загвар) —
+   * нэг транзакцид, тал дутуу төлөв үүсэхгүй.
+   * @returns {{changes:number, detached:number}}
+   */
+  function deleteProject(userId, id) {
+    return inTransaction(() => {
+      const cur = _getProject.get(id, userId);
+      if (!cur) return { changes: 0, detached: 0 };
+      const detached = db.prepare('UPDATE transactions SET project_id=NULL WHERE user_id=? AND project_id=?')
+        .run(userId, id).changes;
+      const changes = db.prepare('DELETE FROM projects WHERE id=? AND user_id=?').run(id, userId).changes;
+      return { changes, detached: Number(detached) };
+    });
+  }
+
+  /** Төсөл тухайн хэрэглэгчийнх мөн эсэх (холбохын өмнөх эрхийн шалгалт). */
+  function projectBelongsToUser(userId, projectId) {
+    if (projectId == null) return true;
+    return !!db.prepare('SELECT 1 FROM projects WHERE id=? AND user_id=?').get(projectId, userId);
+  }
+
+  /**
+   * Гүйлгээг төсөлд холбох / салгах (projectId=null → салгана).
+   * ⚠️ `manually_edited`-д ХҮРЭХГҮЙ: төсөлд харьяалуулах нь АНГИЛЛЫН засвар БИШ
+   *    тул pipeline-ийн дахин ангилалаас хамгаалах ёсгүй (015/016-гийн хасалтаас
+   *    ЭНД ЯЛГААТАЙ — тэр нь хэрэглэгчийн санхүүгийн шийдвэр байсан).
+   * ⚠️ `category`/`subcategory`-д ч хүрэхгүй — ортогональ хэмжүүр.
+   * @returns {number} өөрчлөгдсөн мөрийн тоо
+   */
+  function setTransactionProject(userId, txnId, projectId) {
+    return db.prepare('UPDATE transactions SET project_id=? WHERE id=? AND user_id=?')
+      .run(projectId ?? null, txnId, userId).changes;
+  }
+
   function close() { try { db.close(); } catch { /* ignore */ } }
 
   return {
@@ -1626,6 +1855,9 @@ export function createDb(dbPath, opts = {}) {
     isTransactionReferencedByOtherDebt,
     // 019: хэсэгчилсэн буцаалт
     addDebtRepayment, getDebtOutstanding,
+    // 020: төсөл (projects) — сарын урсгалаас ТУСДАА дугтуй
+    listProjects, getProject, addProject, updateProject, deleteProject,
+    projectBelongsToUser, setTransactionProject,
     // real-time tracker: %-хуваарилалт
     getBudgetAllocations, saveBudgetAllocations,
     // overrides

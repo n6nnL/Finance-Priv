@@ -15,6 +15,7 @@ import { createMetaRouter } from './routes/meta.js';
 import { createBudgetRouter } from './routes/budget.js';
 import { createManualSavingsRouter } from './routes/manualSavings.js';
 import { createDebtLedgerRouter } from './routes/debtLedger.js';
+import { createProjectsRouter } from './routes/projects.js';
 import { createTelegramRouter } from './routes/telegram.js';
 import { createAuthRouter, createMeHandler, createCalendarConnectHandlers, createGmailConnectHandlers } from './routes/auth.js';
 import { createJwt } from './auth/jwt.js';
@@ -125,6 +126,7 @@ export function createApp(deps) {
   app.use('/api', rateLimitMw, authMw, createBudgetRouter({ db }));
   app.use('/api/manual-savings', rateLimitMw, authMw, createManualSavingsRouter({ db }));
   app.use('/api/debt-ledger', rateLimitMw, authMw, createDebtLedgerRouter({ db }));
+  app.use('/api/projects', rateLimitMw, authMw, createProjectsRouter({ db }));
   app.use('/api/telegram', rateLimitMw, authMw, createTelegramRouter({ db }));
 
   // --- Production: баригдсан dashboard-г serve хийх (нэг origin → CORS хэрэггүй) ---

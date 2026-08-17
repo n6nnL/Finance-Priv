@@ -343,6 +343,47 @@ export function createTransactionsRouter({ db, ai }) {
     }
   });
 
+  // ---- PATCH /api/transactions/:id/project — төсөлд холбох / салгах (020) ----
+  //  Body: { projectId: number|null }  — null нь САЛГАНА (гүйлгээ сарын урсгалд буцна).
+  //  ⚠️ ТӨСӨЛ нь АНГИЛАЛ БИШ: `category`/`subcategory`-д хүрэхгүй, override
+  //     (applyToAll) логиктой ямар ч холбоогүй — ортогональ хэмжүүр.
+  //  ⚠️ `manually_edited`-д ХҮРЭХГҮЙ: төсөлд харьяалуулах нь ангиллын засвар биш
+  //     тул мөрийг pipeline-ийн дахин ангилалаас хамгаалах ЁСГҮЙ.
+  //  ⚠️ ҮЛДЭГДЭЛД ХЭЗЭЭ Ч нөлөөлөхгүй — зөвхөн сарын урсгал/төсвийн харагдац
+  //     өөрчлөгдөнө (мөнгө бодитоор хөдөлсөн хэвээр).
+  router.patch('/:id/project', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', error: 'буруу id' });
+      const body = req.body || {};
+      if (!Object.prototype.hasOwnProperty.call(body, 'projectId')) {
+        return res.status(400).json({ status: 'error', error: 'projectId шаардлагатай (салгахад null)' });
+      }
+      const { projectId } = body;
+      if (projectId !== null && (!Number.isInteger(projectId) || projectId <= 0)) {
+        return res.status(400).json({ status: 'error', error: 'projectId нь эерэг бүхэл тоо эсвэл null байх ёстой' });
+      }
+      // Хоёр талын эрхийн шалгалт: гүйлгээ БОЛОН төсөл хоёулаа энэ хэрэглэгчийнх
+      // байх ёстой (өөр хэрэглэгчийн төсөлд гүйлгээ шидэх боломжгүй).
+      const row = db.getById(req.userId, id);
+      if (!row) return res.status(404).json({ status: 'error', error: 'Гүйлгээ олдсонгүй' });
+      if (!db.projectBelongsToUser(req.userId, projectId)) {
+        return res.status(400).json({ status: 'error', error: 'projectId олдсонгүй' });
+      }
+
+      db.setTransactionProject(req.userId, id, projectId);
+      const updated = db.getById(req.userId, id);
+      logger.info('Гүйлгээний төсөл', { id, projectId });
+      return res.status(200).json({
+        status: 'ok', id,
+        projectId: updated.project_id == null ? null : Number(updated.project_id),
+      });
+    } catch (err) {
+      logger.error('PATCH project алдаа', { err: err?.message });
+      return res.status(500).json({ status: 'error', error: 'Internal Server Error' });
+    }
+  });
+
   return router;
 }
 
