@@ -214,6 +214,38 @@ D:\Claude\
 хэрэглэгч хариулаагүй бол → автоматаар **"Бусад"** болно (хэрэглэгч аль хэдийн мартсан
 байдаг гэсэн бодлого). Гараар зассан мөрийг ХӨНДӨХГҮЙ.
 
+### ★ ХОЁР ЕРТӨНЦИЙН ЗААГ (020-аас хойш ЗААВАЛ ойлгох)
+
+Гүйлгээ DB-д ОРСНЫ дараа **хоёр өөр ертөнцөд** зэрэг оршино:
+
+```
+                     SQLite: transactions
+                              │
+        ┌─────────────────────┴─────────────────────┐
+        ▼                                           ▼
+  «ҮЛДЭГДЛИЙН ертөнц»                      «ШИНЖИЛГЭЭНИЙ ертөнц»
+  (юу БОДИТООР болсон)                     (би юунд зарцуулдаг вэ)
+        │                                           │
+  getBalanceAnchor                          getSummary (buildWhere budgetOnly)
+  getCurrentBalance                         getMonthly
+  getDailyTxnStats                          getByCategory
+  getDailyTransactionRows                   getCycleSpend
+  balanceHistory.js                                 │
+        │                                   ШҮҮЛТҮҮД:
+  ⚠️ ЯМАР Ч ШҮҮЛТГҮЙ —                      • excluded_from_budget = 0   (015)
+  БҮТЭН amount, БҮХ мөр.                    • NET_AMOUNT = amount −
+  excluded_amount / project_id                excluded_amount            (016)
+  хоёуланг нь ҮЛ ТООНО.                     • project_id IS NULL         (020)
+```
+
+**Дүрэм:** мөнгө дансаснаас БОДИТООР гарсан тул `account_balance` түүнийг тусгасаар
+байна. Хасалт (015/016) ба төсөл (020) нь зөвхөн **"би юунд зарцуулдаг вэ"** гэсэн
+асуултын хариуг өөрчилнө — **ҮЛДЭГДЛИЙГ ХЭЗЭЭ Ч БИШ**. Шинэ шүүлт нэмэх бол ЗӨВХӨН
+баруун баганын 4 функцэд; зүүн баганад хүрвэл үлдэгдэл эвдэрнэ.
+
+`listTransactions` (Бүртгэл хүснэгт) нь **аль алинд нь ордоггүй** — ҮРГЭЛЖ бүх мөрийг
+бүтэн дүнгээр харуулна, эс бөгөөс хэрэглэгч хасалт/төслөө буцааж САЛГАХ БОЛОМЖГҮЙ болно.
+
 ---
 
 ## 5. API endpoint-ууд (бүгд `/api` дор)
@@ -246,6 +278,7 @@ D:\Claude\
 | GET | `/transactions/:id` | Нэг гүйлгээний одоогийн төлөв (bot-д). Мөн `email_received_at` буцна |
 | PATCH | `/transactions/:id/category` | Баталгаажуулах/ангилал засах. Body `{category, applyToAll?, merchantPlace?, note?, subcategory?}`. **018 — ДЭД АНГИЛАЛ (сонголттой):** байхгүй/`null`/`''` → хөндөхгүй (одоогийн бүх клиент ийм). Өгсөн бол `subcategoryValid(category, sub)`-ээр шалгана; харьяалагдахгүй бол **400** (мөр ХӨНДӨГДӨХГҮЙ, override ч үүсэхгүй). Хүчинтэй бол мөрөнд бичигдэж, `applyToAll=true` үед **override дээр ч** хадгалагдана → дараагийн ижил мерчант ХОЁУЛАНГ нь автоматаар авна. Ангилал солиход харьяалагдахгүй болсон хуучин дэд ангилал **NULL болж цэвэрлэгдэнэ** (§8.0 гэрээ). Хариунд `subcategory` буцна. **`learn = !!applyToAll` ГАГЦХҮҮ** — `merchantPlace`/`note` дангаараа override үүсгэхээ БОЛЬСОН (өмнө нь авто-эскалаци хийдэг байсан). `applyToAll=true` → тэр мерчантын бүх мөр + `category_overrides`; `false` → зөвхөн тухайн мөр. Хоёр зам ч `manually_edited=1`, талбар нь `COALESCE` (хоосноор дарж бичихгүй). **018 — ТӨРЛИЙН ШАЛГАЛТ:** гишүүнчлэлийн шалгалтын дараа мөрийн `row.type`-тай нийцлийг `isCategoryAllowedFor()`-оор шалгана; тохирохгүй бол **400** (ж: зарлаган мөрөнд `Орлого`). Клиентийн шүүлтэд НАЙДАХГҮЙ — шууд PATCH-ийг ЭНД хаана; татгалзсан хүсэлт override ч үүсгэхгүй |
 | PATCH | `/transactions/:id/note` | Тэмдэглэл/газрын нэр — **ангилал хөндөхгүй, override үүсгэхгүй**. Body `{note?, merchantPlace?}`: **body-д БАЙГАА талбарыг Л шинэчилнэ**; тодорхой хоосон string → `NULL` (утга устгах боломж); хоёулаа байхгүй → 400. Хариу `{status:'ok', id, note, merchantPlace}` |
+| PATCH | `/transactions/:id/project` | **ТӨСӨЛД холбох / салгах (020).** Body `{projectId: number\|null}` — `null` нь САЛГАНА (гүйлгээ сарын урсгалд буцна). Талбар дутуу / эерэг бүхэл тоо ч null ч биш → **400**; гүйлгээ олдохгүй → **404**; өөр хэрэглэгчийн (эсвэл байхгүй) төсөл → **400** (хоёр талын эрхийн шалгалт: `getById(req.userId,…)` + `projectBelongsToUser`). ⚠️ `category`/`subcategory`-д ХҮРЭХГҮЙ (ортогональ, §8), `manually_edited`-д Ч ХҮРЭХГҮЙ (төсөлд харьяалуулах нь ангиллын засвар БИШ тул pipeline-ийн дахин ангилалаас хамгаалах ЁСГҮЙ — 015/016-гийн хасалтаас ЭНД ЯЛГААТАЙ). ⚠️ Үлдэгдэлд ХЭЗЭЭ Ч нөлөөлөхгүй. Хариу `{status:'ok', id, projectId}` |
 | PATCH | `/transactions/:id/exclusion` | **Төсвөөс хасах/буцаах.** Body `{excluded: boolean}` (бүхлээр нь) **ЭСВЭЛ `{excludedAmount: number}`** (016 — хэсэгчилсэн, `[0, amount]`). Хоёулаа байхгүй / буруу төрөл → 400; `excludedAmount > amount` → **400**. Хасалт байхад `manually_edited=1`. Хариу `{excluded (=БҮРЭН хасагдсан эсэх), excludedAmount, netAmount, manuallyEdited}`. ⚠️ ЗӨВХӨН төсөв/ангилал/шинжилгээнд нөлөөлнө — **үлдэгдэлд ХЭЗЭЭ Ч нөлөөлөхгүй**. Өрийн бичлэгтэй холбоотой гүйлгээний хасалтыг гараар **өөрчлөх** гэвэл **409** (эхлээд дэвтрээс салгана; утга өөрчлөгдөхгүй no-op дуудалт зөвшөөрөгдөнө) |
 
 ### Meta / Analytics (`routes/meta.js`)
@@ -320,6 +353,27 @@ Balance = валют тус бүрээр тэмдэгт нийлбэр — **bac
 (тал дутуу төлөв үүсэхгүй). `debt_ledger` + `transactions` хоёуланд бичих үйлдэл бүр
 **нэг SQLite транзакцид** ороосон.
 
+### Төсөл (`routes/projects.js`, бүгд `/api/projects` дор — 020)
+| Method | Зам | Тайлбар |
+|---|---|---|
+| GET | `/projects` | Жагсаалт (шинэ нь эхэнд) + тус бүрийн **бодит P&L**. Мөр бүр: `{id, name, status, plannedExpenseMnt, plannedIncomeMnt, startDate, endDate, note, createdAt, txnCount, actual:{currency:'MNT', expense, income, net}, actualByCurrency:[{currency, expense, income, net, count}]}`. НЭГ query-ээр (N+1 БАЙХГҮЙ) |
+| GET | `/projects/:id` | Дээрхийн бүх талбар + `transactions[]` (хавсрагдсан гүйлгээ, `txn_date DESC`). Олдохгүй → 404 |
+| POST | `/projects` | zod **`.strict()`**: `{name (1–120), status?, plannedExpenseMnt?, plannedIncomeMnt?, startDate?, endDate?, note?}`. `status` DEFAULT `'planning'`. `startDate > endDate` → **400**. Танихгүй талбар (ж: `category`) → **400** |
+| PATCH | `/projects/:id` | Бүх талбар сонголттой, өгсөнийг Л шинэчилнэ. Хоосон body → 400. Огнооны дараалал нь **ЗАСВАРЫН ДАРААХ** төлөв дээр шалгагдана (нэгийг нь л сольж болно) |
+| DELETE | `/projects/:id` | **Гүйлгээ ХЭЗЭЭ Ч устахгүй** — эхлээд `project_id=NULL` болгож САЛГААД (нэг транзакцид) дараа нь төслийг устгана. Хариу `{deleted, detached}` (`detached` = сарын урсгалд буцсан гүйлгээний тоо) |
+
+⚠️ **P&L-ийн ХОЁР ДҮРЭМ.**
+1. **БҮТЭН `amount`** — `NET_AMOUNT` (`excluded_amount`) **БИШ**. Төсөл тэр мөнгийг
+   БОДИТООР зарцуулсан; "хэн хэнд өртэй" гэдэг нь өрийн дэвтрийн ТУСДАА асуулт.
+   Тиймээс 90,000₮-ийн хоол дээр 55,000₮ хасалт байсан ч төслийн зардал **90,000₮**.
+2. **ВАЛЮТ ТУС БҮРЭЭР** (manual_ledger / debt_ledger-ийн ЯГ ТЭР философи) — backend
+   ХЭЗЭЭ Ч хөрвүүлэхгүй. `actual` нь **зөвхөн MNT** (толгойн дүн; MNT мөр байхгүй бол
+   тэг), бусад валют `actualByCurrency`-д ТУСДАА мөрөөр. 300 EUR нь 500,000₮ дээр
+   ХЭЗЭЭ Ч нэмэгдэхгүй. `planned_*_mnt` нь зөвхөн MNT.
+
+⚠️ **Орлого/зарлагын чиглэл** нь `type` (`'expense'`|`'income'`) — систем даяарх ганц
+механизм (`amount` ҮРГЭЛЖ эерэг). Төслийн P&L шинэ логик ЗОХИОГООГҮЙ.
+
 ### Telegram (`routes/telegram.js`, JWT-only)
 `POST /telegram/link-code` (6 оронтой, 10 мин) · `POST /telegram/unlink`
 
@@ -336,7 +390,7 @@ Balance = валют тус бүрээр тэмдэгт нийлбэр — **bac
 
 | Хүснэгт | Гол багана |
 |---|---|
-| `transactions` | `user_id, amount, currency, txn_date, type, category, **subcategory** (TEXT NULL — ангилал доторх нарийвчлал, МОНГОЛ label; 018, backfill БАЙХГҮЙ), status, description, merchant_place, is_pos, note, ai_suggested_category, ai_confidence, manually_edited, account_balance, **email_received_at** (TEXT NULL — банкны мэдэгдэл ирсэн цаг, ISO 8601 **UTC**; имэйлийн `Date:` header, 017), **excluded_amount** (REAL NOT NULL DEFAULT 0, `CHECK ≥0`), **excluded_from_budget** (=БҮРЭН хасагдсан эсэх, `excluded_amount ≥ amount` үед 1 — бичилт бүр дээр дахин тооцоологдоно), message_id (UNIQUE)` |
+| `transactions` | `user_id, amount, currency, txn_date, type, category, **subcategory** (TEXT NULL — ангилал доторх нарийвчлал, МОНГОЛ label; 018, backfill БАЙХГҮЙ), status, description, merchant_place, is_pos, note, ai_suggested_category, ai_confidence, manually_edited, account_balance, **email_received_at** (TEXT NULL — банкны мэдэгдэл ирсэн цаг, ISO 8601 **UTC**; имэйлийн `Date:` header, 017), **excluded_amount** (REAL NOT NULL DEFAULT 0, `CHECK ≥0`), **excluded_from_budget** (=БҮРЭН хасагдсан эсэх, `excluded_amount ≥ amount` үед 1 — бичилт бүр дээр дахин тооцоологдоно), **project_id** (INTEGER NULL → projects.id, ON DELETE SET NULL — 020; NULL = ердийн сарын урсгал, утгатай = ЗӨВХӨН тэр төслийн P&L-д), message_id (UNIQUE)` |
 | `category_overrides` | `user_id, merchant_pattern, category, **subcategory** (TEXT NULL — 018; сурсан дэд ангилал, ingest дээр хэрэглэгдэнэ), friendly_name, default_note` — `UNIQUE(user_id, merchant_pattern)` |
 | `users` | `id, email UNIQUE, password_hash, role, google_sub, picture` |
 | `user_settings` | `user_id PK, data (JSON)` |
@@ -348,8 +402,9 @@ Balance = валют тус бүрээр тэмдэгт нийлбэр — **bac
 | `telegram_notifications` | `(transaction_id, chat_id) PK, message_id` |
 | `manual_ledger_entries` | `user_id, entry_date, type, amount, currency, amount_eur, exchange_rate, note` |
 | `debt_ledger` | `user_id, counterparty, direction ('i_lent'\|'i_borrowed'), amount (CHECK>0), currency ('MNT'\|'EUR'), entry_date, note, status ('open'\|'settled'), linked_transaction_id (→transactions, ON DELETE SET NULL), settled_transaction_id (мөн адил), **exclusion_share** (REAL NULL — холбосон гүйлгээнээс эзлэх хэсэг; NULL = `amount`), **repays_entry_id** (INTEGER NULL → debt_ledger.id — 019: буцаалтын эвент АЛЬ өрийг барагдуулж буй нь; NULL = энгийн зээл/зээллэг), created_at, settled_at` |
+| `projects` | **020** — `id, user_id (→users), name, status ('planning'\|'active'\|'closed', DEFAULT 'planning'), planned_expense_mnt (REAL NULL), planned_income_mnt (REAL NULL), start_date, end_date, note, created_at`. Индекс: `idx_projects_user`. ⚠️ **АНГИЛАЛ БИШ** — `category_overrides`-той ХОЛБООГҮЙ, гүйлгээний `category` хэвээр үлдэнэ (§8) |
 
-**Миграцын түүх (19):** 001–004 үндсэн + dashboard/AI/note · **005** auth+multi-tenant
+**Миграцын түүх (20):** 001–004 үндсэн + dashboard/AI/note · **005** auth+multi-tenant
 (`user_id` бүх хүснэгтэд, `category_overrides`-г table-rebuild хийсэн) · 006 settings+events ·
 007 google_sub/picture + google_tokens · 008 budget_allocations · 009 Gmail multi-tenant
 баганууд + **token encryption backfill** · 010 Telegram хүснэгтүүд · 011 `gmail_oauth_client`
@@ -385,6 +440,14 @@ SQLite-д CHECK өргөтгөх ганц зам нь **12 алхамт table re
 өгөгдөлд эрсдэлтэй). Буцаалт нь netting-ийн хувьд эх бичлэгийн **ЭСРЭГ direction**-той
 эвенттэй ЯГ ижил утгатай тул `getDebtBalances()`-ийн query **ӨӨРЧЛӨГДӨХГҮЙГЭЭР** зөв
 ажиллана: `+50,000 (i_lent) + −20,000 (i_borrowed) = 30,000`. ·
+**020** ТӨСӨЛ: `projects` хүснэгт (+`idx_projects_user`) БА
+`transactions.project_id` (`INTEGER NULL REFERENCES projects(id) ON DELETE SET NULL`)
++ `idx_txn_project`. Additive, nullable, DEFAULT NULL, **backfill ХИЙХГҮЙ** — хуучин
+БҮХ мөр `project_id IS NULL` (= сарын урсгал) хэвээр. `ALTER TABLE`-ээр FK-тай багана
+нэмэх нь DEFAULT NULL үед хүчинтэй (019-ийн `repays_entry_id` баталсан).
+⚠️ `ON DELETE SET NULL` нь **хамгаалалтын тор**, гэрээ нь БИШ: `deleteProject()` нь нэг
+транзакцид гүйлгээнүүдийг **ТОДОРХОЙ** салгаад дараа нь устгана (`deleteDebtEntry`-ийн
+ижил загвар). ·
 
 ⚠️ **ДУГААРЛАЛТЫН ТӨӨРӨГДӨЛ:** §15-д "016/017/**018**/**019**" гэж бичигдсэн
 зарим тэмдэглэгээ нь **ФИЧЕРИЙН БАГЦЫН шошго** — applicability (§8.1) ба тогтмол id
@@ -564,6 +627,29 @@ Discord / Telegram / Website гурвуулан **ижил чадвартай**.
   утгатай бол `2026-08-05 · 14:32` (ISO UTC → УБ), NULL бол **зөвхөн огноо**
   (хуурамч "00:00" ХЭЗЭЭ Ч гарахгүй). Хөрвүүлэлт нь дундын `config/txfields.js`-ийн
   `ubTimeLabel()` — Intl (`Asia/Ulaanbaatar`), ICU-гүй орчинд UTC+8 fallback.
+- **★ ҮЛДЭГДЭЛ EMBED ДЭЭР (+ доод хязгаарын сэрэмжлүүлэг).** Embed-ийн Огноо/Төрөл/Данс
+  эгнээний ДАРАА **«Үлдэгдэл»** inline талбар — `transactions.account_balance` (012),
+  дүнгийн мөртэй ИЖИЛ формат (мянгатын тусгаарлагч + ₮). Дүрмүүд:
+  · `account_balance` **NULL бол талбар ОГТ ГАРАХГҮЙ** — bot ХЭЗЭЭ Ч үлдэгдлийг
+    тооцоолж/нөхөж бичихгүй (§13.5). `0` нь бодит утга тул ГАРНА.
+  · **Доод хязгаарын сэрэмжлүүлэг** (`⚠️ 420,000₮ — доод хязгаар (500,000₮)-аас доош`)
+    нь ГУРВУУЛАА биелсэн үед л: `user_settings.data.budgetFloor` нь **хязгаарлагдмал,
+    эерэг тоо**, `account_balance < budgetFloor`, БА мөр нь owner-ийн **ХАМГИЙН СҮҮЛИЙН
+    үлдэгдэлтэй мөр** (`account_balance IS NOT NULL`-ээс `txn_date DESC, id DESC` —
+    `api/db.js`-ийн `_balanceAnchor`-той ИЖИЛ эрэмбэ).
+  · Сүүлийн БИШ мөр → шошго **«Үлдэгдэл (тухайн үед)»**, дүн нь гарна, ⚠️ ГАРАХГҮЙ
+    (хоцорсон/backfill мөрийн ТҮҮХЭН дүнгээр хуурамч дуугарахгүй).
+  · `budgetFloor` тавиагүй / `0` / сөрөг / JSON эвдэрсэн / `user_settings` эсвэл
+    `account_balance` байхгүй → сэрэмжлүүлэг ч, талбар ч гарахгүй, **unahгүй**
+    (`prepareOptional()` нь prepare-ийн алдааг барьж `null` болгоно).
+  · Хоёр нэмэлт уншилт (`budgetFloor`, сүүлийн үлдэгдэлтэй мөрийн id) нь **poll цикл
+    тутамд НЭГ удаа** (мөр тутамд БИШ), засварын үед дахин уншигдана.
+  · **Засварын парити:** `PATCH .../category`-ийн дараа `refreshStaleMessage()` нь
+    embed-ийг ЯГ ижил опциотой дахин бүтээнэ → үлдэгдлийн талбар алдагдахгүй.
+  · Бүтээлт нь `notify.js`-ийн **цэвэр** `buildEmbed(tx, { budgetFloor, isLatestBalance })`
+    / `balanceField(tx, opts)` — discord.js-ийн сүлжээний дуудлагагүй тестлэгдэнэ.
+  · Хүргэлт ӨӨРЧЛӨГДӨӨГҮЙ: хуучин/backfill гүйлгээ ердийн ганцаарчилсан embed-ээр
+    хэвээр нийтлэгдэнэ (дарангуйлал/digest БАЙХГҮЙ).
 - **Ангиллын урсгал:** товч/select → modal (талбар) → **applyToAll Тийм/Үгүй товч** →
   `PATCH .../category` → мессежийг edit. Утга нь customId 100 тэмдэгтэд багтахгүй тул
   `pendingConfirm` Map-д түр хадгална (restart-д алдагдвал "хугацаа дууссан" гэж эелдэг унана).
@@ -640,22 +726,22 @@ Discord / Telegram / Website гурвуулан **ижил чадвартай**.
 
 ---
 
-## 12. Тест (нийт **371**, бүгд `node --test`)
+## 12. Тест (нийт **403**, бүгд `node --test`)
 
 ⚠️ Root дээрх `npm test` (= `node --test`) нь **recursive** тул доорх БҮХ багцыг
-(api/telegram/discord/dashboard оруулаад) нэг дор ажиллуулж **371** гэж мэдээлдэг.
+(api/telegram/discord/dashboard оруулаад) нэг дор ажиллуулж **403** гэж мэдээлдэг.
 Багц бүрийг тусад нь ажиллуулах командыг баруун баганад бичив.
 ⚠️ Git Bash дээр `node --test test/` нь заримдаа "MODULE_NOT_FOUND" өгдөг —
 `node --test test/*.test.js` гэж glob-оор бичвэл найдвартай.
 
 | Багц | Тоо | Ажиллуулах |
 |---|---|---|
-| API | **223** (api 12, auto-classify 3, balance-history 18, balance 6, budget-status 12, budget 8, **category-applicability 11**, dashboard 17, **debt-ledger 19**, **debt-repayment 26**, gmail-auth 12, google-auth 11, google-provider 3, manual-savings 16, **partial-exclusion 12**, **email-received-at 6**, **subcategory 18**, telegram 6, token-crypto 7) | `cd api && npm test` |
+| API | **243** (api 12, auto-classify 3, balance-history 18, balance 6, budget-status 12, budget 8, **category-applicability 11**, dashboard 17, **debt-ledger 19**, **debt-repayment 26**, gmail-auth 12, google-auth 11, google-provider 3, manual-savings 16, **partial-exclusion 12**, **email-received-at 6**, **projects 20**, **subcategory 18**, telegram 6, token-crypto 7) | `cd api && npm test` |
 | Дундын (`test/`) | **70** (golomt 12, categorize 10, shared 4, transactionActions 7, **emailReceivedAt 5**, **categoryApplicability 9**, **categoryStableId 6**, **categoryButtonId 6**, **subcategories 11**) | `node --test test/*.test.js` |
 | Listener модуль | **12** (accounts 4, manager 4, balanceAlert 4) | `node --test src/*.test.js` |
 | Telegram | **18** (db 10, isolation 2, **category-filter 6**) | `cd telegram && npm test` |
 | Dashboard цэвэр логик | **32** (budget 12, **debt 20**) | `node --test dashboard/src/lib/*.test.js` |
-| Discord | **16** (categories 6, **notify 3**, **category-filter 7**) | `cd discord && npm test` |
+| Discord | **28** (categories 6, **notify 3**, **category-filter 7**, **balance 12**) | `cd discord && npm test` |
 
 Загвар: API тестүүд жинхэнэ `createApp()`-г `:memory:` DB дээр ачаалж, HTTP түвшинд шалгана
 (mock биш). Цэвэр логик (budgetCycle, balanceHistory, budget.js, manager.js,
@@ -824,14 +910,47 @@ PATCH огт дуудагдахгүй → мөр `pending_review` хэвээр, 
 | ⚠️ **019: буцаалт нь ЭВЕНТ, mutation БИШ** | Хэсэгчилсэн буцаалтыг эх мөрийн `amount`-ыг **бууруулж** хэрэгжүүлэх нь татах мэт санагддаг ч БУРУУ — түүх устаж, "хэдийг зээлүүлсэн бэ" гэдэг мэдээлэл алдагдана. Оронд нь **эсрэг `direction`-той шинэ мөр** нэмнэ; үлдэгдэл нь ҮРГЭЛЖ бүх эвентийн тэмдэгтэй нийлбэр. Тиймээс `getDebtBalances()`/`netBalances()` хоёулаа **ӨӨРЧЛӨГДӨӨГҮЙ**. Шинэ бичлэг нэмэхдээ `repays_entry_id`-г ЗӨВХӨН `addDebtRepayment()`-ээр тавь (`POST /` нь ҮРГЭЛЖ `null` бичдэг) |
 | ⚠️ **019: status/delete нь ХҮҮХДҮҮД рүүгээ дамжих ЁСТОЙ** | Буцаалттай эх бичлэгийг **хааж** байгаад хүүхдээ мартвал үлдэгдэл `−20,000` болж "та өртэй" гэсэн ХУДАЛ дүн гарна; **устгаад** мартвал өнчин эвент яг тэр л үр дагавартай. `updateDebtEntry()` (status солигдоход) ба `deleteDebtEntry()` хоёул `repays_entry_id = :id`-аар хүүхдүүдийг нэг транзакцид дагуулна. Ирээдүйд өр дээр шинэ төлөв нэмбэл энэ cascade-ыг ЗААВАЛ дагалдуул |
 | ⚠️ **019: `direction`-ийн CHECK-ийг өргөтгөх гэж бүү оролд** | `CHECK (direction IN ('i_lent','i_borrowed'))` нь `CREATE TABLE` дотор шатсан — SQLite-д өргөтгөх ганц зам нь 12 алхамт **table rebuild**. Буцаалтад шинэ утга ХЭРЭГГҮЙ (эсрэг direction нь netting-д ижил утгатай). Ижил зарчим `status`, `currency` баганад ч үйлчилнэ |
+| ⚠️ **Parser нь ЗӨВХӨН илгээгчээр шүүдэг — гүйлгээний БИШ и-мэйл ч «гүйлгээ» болдог** | `src/index.js`-ийн `senderMatches()` нь ЗӨВХӨН `from === alert@golomtbank.com`-ыг шалгана; **загварын (template) шалгалт БАЙХГҮЙ**. `src/parsers/golomt.js` дараа нь: (1) `Гүйлгээний дүн` ЭСВЭЛ **`Дүн`** label байвал дүн олдсон гэж үзнэ (`Дүн` нь substring тул «Нийт дүн» гэх мэтэд ч таарна), (2) огнооны label байхгүй бол **текст доторх эхний `YYYY-MM-DD`/`YYYY/MM/DD` токен**-оор огноо авна, (3) `-` тэмдэг ч, `зарлага/данснаас/илгээв` ч, `орлог/дансанд/хүлээн авав` ч байхгүй бол **`else type = 'income'`** гэж ӨГӨГДМӨЛӨӨР орлого болгоно. Тиймээс сурталчилгаа/тайлан/мэдэгдлийн и-мэйл нь «тайлбаргүй · данс `-` · үлдэгдэл NULL · Орлого» гэсэн хиймэл гүйлгээ болж бүртгэгдэнэ. ⚠️ **Ийм и-мэйл тогтмол ирвэл тус бүр ШИНЭ `Message-ID`-тэй тул API-ийн `message_id UNIQUE` дедуп үүнийг ТАСЛАХГҮЙ** — мөр бүр ШИНЭ id, ШИНЭ Discord мэдэгдэл («давтагдаж байна» гэж харагдана). Шинж тэмдэг: `description IS NULL AND account_last4 IS NULL AND account_balance IS NULL`. `txn_date` NULL мөр (ж: id=1144) нь ижил гаралтай. Шийдэл нь загварын хүчин төгөлдөр байдлын guard — **хараахан нэмэгдээгүй, owner батлахыг хүлээж байна** |
 | Хасалтын хязгаар хаана хэрэгжсэн бэ | `excluded_amount ≥ 0` — **баганын CHECK**. `excluded_amount ≤ amount` — SQLite-д cross-column CHECK бичих боломжгүй тул **API давхарга (`setTransactionExcludedAmount`) + 2 trigger** (INSERT/UPDATE, `1e-6` хүлцэлтэй). Float нийлбэрийн бөөрөнхийлөлт "бүрэн хасагдсан"-ыг эвдэхээс сэргийлж `EXCLUSION_EPS = 1e-6` хэрэглэдэг |
 
 ---
 
-## 15. Одоогийн төлөв (2026-08-17)
+## 15. Одоогийн төлөв (2026-10-27)
 
 - Серверт 4 pm2 процесс online, домейн амьд.
-- **★ СҮҮЛИЙН АЖИЛ — ХЭСЭГЧИЛСЭН БУЦААЛТ + ОРЛОГЫН АВТОМАТ ХАСАЛТ (миграц **019**,
+- **★ СҮҮЛИЙН АЖИЛ — DISCORD EMBED ДЭЭР ҮЛДЭГДЭЛ + ДООД ХЯЗГААРЫН СЭРЭМЖЛҮҮЛЭГ
+  (⚠️ DEPLOY ХИЙГДЭЭГҮЙ — owner батлахыг хүлээж байна):**
+  Discord-ийн гүйлгээний embed бүрт (classified БА pending, шинэ пост БА `PATCH
+  .../category`-ийн дараах edit) **«Үлдэгдэл»** inline талбар нэмэгдэв —
+  `transactions.account_balance` (миграц 012). Дүрмүүдийг §9-өөс үз. Гол invariant-ууд:
+  1. **`account_balance` NULL бол талбар ОГТ ГАРАХГҮЙ** — bot үлдэгдлийг ХЭЗЭЭ Ч
+     тооцоолж/нөхөж бичихгүй (§13.5). `0` нь бодит утга тул гарна.
+  2. **Доод хязгаарын ⚠️ нь ЗӨВХӨН «сүүлийн үлдэгдэл» мөрөнд** — хоцорсон/backfill
+     гүйлгээний ТҮҮХЭН дүнгээр хуурамч дуугарахгүй. Сүүлийн БИШ мөр нь
+     **«Үлдэгдэл (тухайн үед)»** шошготой, сэрэмжлүүлэггүй гарна.
+  3. `budgetFloor` тавиагүй / `0` / сөрөг / JSON эвдэрсэн / `user_settings` эсвэл
+     `account_balance` байхгүй → сэрэмжлүүлэг ч, талбар ч үгүй, **мэдэгдэл унахгүй**.
+  4. **Миграц БАЙХГҮЙ, бичилт БАЙХГҮЙ** — bot зөвхөн SELECT (owner-оор шүүсэн,
+     `WHERE user_id = <owner>`). Хүргэлт өөрчлөгдөөгүй (digest/дарангуйлал үгүй).
+  Хоёр нэмэлт уншилт (`budgetFloor`, сүүлийн үлдэгдэлтэй мөрийн id) нь **poll цикл
+  тутамд НЭГ удаа**, засварын үед дахин. Шинэ тест **12**
+  (`discord/test/balance.test.js`) — Discord багц 16 → **28**, нийт **403** ногоон.
+  `scripts/discord-edit.verify.mjs` нь end-to-end (`createApp` + `:memory:`) 5 шалгалтаар
+  өргөжив (13 → 18 баталгаа). Зөвхөн `discord/` хөндөгдсөн — API/listener/dashboard
+  ОГТ хөндөгдөөгүй, тиймээс deploy нь `git pull` + `pm2 reload bank-discord` л.
+  ⚠️ **Нээлттэй, батлагдаагүй асуудал (Part A диагностик):** owner-ийн Discord дээр
+  `+1,000,001₮ · (тайлбаргүй)` / `2026-04-01` гэсэн мэдэгдэл Gmail дахин холбогдсоноос
+  хойш ДАВТАН гарч байна (description хоосон, `account_last4` NULL, `account_balance`
+  NULL). Production DB/лог уншиж батлах шаардлагатай; **ямар ч засвар хийгдээгүй**.
+  Кодоос харагдсан гол сэжиг: `src/parsers/golomt.js` нь **ямар ч** дохио байхгүй үед
+  `type = 'income'` гэж ӨГӨГДМӨЛ-өөр тооцдог (`parseGolomt` дотор), огноог
+  label байхгүй бол **текст доторх эхний огноо-төст токен**-оор авдаг, ба
+  `senderMatches()` нь ЗӨВХӨН илгээгчийн хаягаар шүүдэг (загварын шалгалт БАЙХГҮЙ) —
+  тиймээс `alert@golomtbank.com`-ээс ирсэн ГҮЙЛГЭЭНИЙ БИШ и-мэйл дотор `Дүн`/`Гүйлгээний
+  дүн` label байвал «орлого» гэж бүртгэгдэж, шинэ `Message-ID` тутамд ШИНЭ мөр болдог
+  (API-ийн `message_id UNIQUE` дедуп нь үүнийг таслахгүй). id=1144 (`txn_date` NULL)
+  нь ижил төрлийн танихгүй загварын шинж.
+- **Өмнөх ажил — ХЭСЭГЧИЛСЭН БУЦААЛТ + ОРЛОГЫН АВТОМАТ ХАСАЛТ (миграц **019**,
   ✅ **DEPLOY ХИЙГДСЭН / LIVE 2026-08-17, commit `4d3878e`**):**
   Хоёр бодит дутагдлыг хаав.
   1. **Хэсэгчилсэн буцаалт.** Өмнө нь "Мөнх-од танд 50,000₮ өртэй"-г ЗӨВХӨН БҮТНЭЭР
@@ -854,7 +973,7 @@ PATCH огт дуудагдахгүй → мөр `pending_review` хэвээр, 
      буцаалтын мөр нь `↩` тэмдэг + «буцаалт» шошготой, эх мөр нь
      «20,000₮ буцаагдсан · үлдэгдэл 30,000₮» гэж харуулна.
   Шинэ тест **32** (`api/test/debt-repayment.test.js` 26 + `dashboard/src/lib/debt.test.js`
-  +6) — нийт **371** ногоон (өмнөх 339). `dashboard/dist` дахин build хийгдсэн.
+  +6) — тухайн үед нийт **371** ногоон (өмнөх 339). `dashboard/dist` дахин build хийгдсэн.
   ✅ **DEPLOY-ийн бодит үр дүн (2026-08-17):** backup эхлээд авсан
   (`~/backups/*-20260817-123611.*` — хоёр DB + WAL/SHM + хоёр `.env`).
   `git pull --ff-only` цэвэр fast-forward. Миграц 019 батлагдав:

@@ -7,7 +7,7 @@ import { createApp } from '../api/app.js';
 import { createAi } from '../api/ai.js';
 import { hashPasswordSync } from '../api/auth/passwordHash.js';
 // Discord давхаргын цэвэр логик (discord config/token шаардахгүй):
-import { buildComponentsFor, buildEditRow } from '../discord/notify.js';
+import { buildComponentsFor, buildEditRow, buildEmbed } from '../discord/notify.js';
 import { encodeEditButtonId, encodeCatSelectId, parseId, categoryById } from '../discord/categories.js';
 import { CATEGORIES } from '../config/categories.js';
 
@@ -117,6 +117,62 @@ try {
   assert.ok(!/router\.patch\(\s*['"]\/:id['"]\s*,/.test(routes), 'ерөнхий PATCH /:id endpoint нэмэгдээгүй');
   assert.ok(!/updateFields/.test(routes), 'updateFields route нэмэгдээгүй');
   ok('Шинэ amount/description endpoint нэмээгүй — category-only хүрээнд');
+
+
+  // ---------- [F] Үлдэгдэл embed дээр — ЖИНХЭНЭ API мөрөөр, засварын дараа ч хэвээр ----------
+  console.log('\n[F] Үлдэгдэл (account_balance) embed-д: пост → PATCH → edit парити');
+  const balField = (row, opts) =>
+    buildEmbed(row, opts).toJSON().fields.find((f) => f.name.startsWith('Үлдэгдэл'));
+
+  // [F1] balance-тай гүйлгээ — listener-ийн илгээдэг `balance` талбараар
+  const rb = await post({
+    messageId: '<bal-1@t>', amount: 12000, type: 'expense', date: '2026-06-27',
+    description: '2266 CU-MARTZX', isPos: true, balance: 420000,
+  });
+  const balId = rb.id;
+  let rowBal = (await get(balId)).json.data;
+  assert.strictEqual(rowBal.account_balance, 420000, 'API мөрөнд account_balance хадгалагдсан');
+  // Сүүлийн үлдэгдэлтэй мөр + хязгаараас доош → ⚠️
+  const posted = balField(rowBal, { budgetFloor: 500000, isLatestBalance: true });
+  assert.strictEqual(posted.name, 'Үлдэгдэл');
+  assert.strictEqual(posted.value, '⚠️ 420,000₮ — доод хязгаар (500,000₮)-аас доош');
+  ok('Жинхэнэ API мөр → Үлдэгдэл талбар + доод хязгаарын ⚠️ (420,000 < 500,000)');
+
+  // [F2] PATCH .../category → дахин GET → edit-ийн embed нь ИЖИЛ үлдэгдэлтэй
+  await patchCat(balId, { category: 'Гадуур хооллолт', applyToAll: false });
+  const rowAfter = (await get(balId)).json.data;
+  assert.strictEqual(rowAfter.category, 'Гадуур хооллолт');
+  assert.deepStrictEqual(
+    balField(rowAfter, { budgetFloor: 500000, isLatestBalance: true }),
+    posted,
+    'засварын дараах embed-ийн үлдэгдлийн талбар ЯГ ИЖИЛ байх ёстой'
+  );
+  ok('PATCH /:id/category → edit embed-д Үлдэгдэл талбар алдагдаагүй (парити)');
+
+  // [F3] Сүүлийн БИШ мөр → түүхэн шошго, ⚠️ ГАРАХГҮЙ
+  const histField = balField(rowAfter, { budgetFloor: 500000, isLatestBalance: false });
+  assert.strictEqual(histField.name, 'Үлдэгдэл (тухайн үед)');
+  assert.ok(!histField.value.includes('⚠️'), 'хуучин дүнгээр хуурамч сэрэмжлүүлэг гарах ЁСГҮЙ');
+  ok('Backfill/хоцорсон мөр → «Үлдэгдэл (тухайн үед)», сэрэмжлүүлэггүй');
+
+  // [F4] balance илгээгээгүй гүйлгээ → талбар ОГТ гарахгүй (хуурамч тоо үгүй)
+  const rn = await post({
+    messageId: '<bal-2@t>', amount: 3000, type: 'expense', date: '2026-06-28',
+    description: 'ТАЙЛБАРГҮЙ ШИЛЖҮҮЛЭГ',
+  });
+  const rowNull = (await get(rn.id)).json.data;
+  assert.strictEqual(rowNull.account_balance, null, 'listener balance илгээгээгүй → NULL');
+  assert.strictEqual(balField(rowNull, { budgetFloor: 500000, isLatestBalance: true }), undefined);
+  ok('account_balance NULL → Үлдэгдэл талбар ОГТ гарахгүй (bot тооцоолохгүй)');
+
+  // [F5] Bot-ын «сүүлийн үлдэгдэл» эрэмбэ нь API-ийн anchor-той ИЖИЛ байх ёстой
+  const botSrc = readFileSync(new URL('../discord/bot.js', import.meta.url), 'utf8');
+  assert.match(botSrc, /account_balance IS NOT NULL[\s\S]{0,120}ORDER BY txn_date DESC, id DESC/,
+    'bot нь txn_date DESC, id DESC эрэмбээр сүүлийн үлдэгдлийг олох ёстой');
+  assert.match(botSrc, /WHERE user_id = \? AND account_balance IS NOT NULL/, 'owner-ийн шүүлт ЗААВАЛ');
+  assert.ok(!/INSERT|UPDATE|DELETE|ALTER/.test(botSrc.replace(/\/\/.*$/gm, '')),
+    'bot нь DB-д ХЭЗЭЭ Ч бичихгүй (зөвхөн SELECT)');
+  ok('Bot-ын anchor query = api/db.js-ийн эрэмбэ, owner-оор шүүсэн, зөвхөн SELECT');
 
   console.log(`\n🎉 Бүх шалгалт PASS (${pass} баталгаа)\n`);
 } catch (e) {

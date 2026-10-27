@@ -1,5 +1,12 @@
 // ============================================================
 //  discord/notify.js — embed + товчлуур бүтээх, мэдэгдэл илгээх
+//
+//  ★ ҮЛДЭГДЭЛ EMBED ДЭЭР. `transactions.account_balance` (миграц 012) нь
+//  и-мэйлээс задарсан ГҮЙЛГЭЭНИЙ ДАРААХ үлдэгдэл. NULL (parser задлаагүй) бол
+//  талбар ОГТ ГАРАХГҮЙ — bot ХЭЗЭЭ Ч үлдэгдлийг тооцоолж/нөхөж бичихгүй
+//  (§13.5 «Хуурамч тоо гаргахгүй»). Доод хязгаарын (budgetFloor) сэрэмжлүүлэг нь
+//  ЗӨВХӨН тухайн мөр owner-ийн ХАМГИЙН СҮҮЛИЙН үлдэгдэлтэй мөр үед гарна —
+//  хуучин/backfill мөрийн ТҮҮХЭН үлдэгдлээр «доош оров» гэж хуурамч дуугарахгүй.
 // ============================================================
 
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
@@ -39,13 +46,68 @@ export function displayName(tx) {
   return tx.merchant_place || tx.description || '(тайлбаргүй)';
 }
 
-/** Гүйлгээний embed бүтээх */
-export function buildEmbed(tx) {
+/**
+ * Доод хязгаар (budgetFloor) хүчинтэй тоо эсэх. Хязгаар тавиагүй (null), 0,
+ * сөрөг, NaN/Infinity, тоо биш — БҮГД «хязгаар байхгүй» (сэрэмжлүүлэг гарахгүй).
+ * Эвдэрсэн тохиргоо нь мэдэгдлийг унагаах шалтгаан БИШ.
+ */
+function validFloor(floor) {
+  const n = Number(floor);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Үлдэгдлийн embed талбар — утгатай бол объект, үгүй бол `null`
+ * (null үед дуудагч талбарыг ОГТ нэмэхгүй).
+ *
+ * @param {object} tx                        гүйлгээний мөр (`account_balance`)
+ * @param {object} [opts]
+ * @param {number|null} [opts.budgetFloor]   owner-ийн доод хязгаар (₮) эсвэл null
+ * @param {boolean} [opts.isLatestBalance]   энэ мөр нь owner-ийн ХАМГИЙН СҮҮЛИЙН
+ *        үлдэгдэлтэй мөр эсэх. false/өгөөгүй бол дүн нь ТҮҮХЭН утга тул шошгонд
+ *        «(тухайн үед)» гэж тэмдэглэгдэж, сэрэмжлүүлэг ГАРАХГҮЙ.
+ */
+export function balanceField(tx, opts = {}) {
+  const bal = tx?.account_balance;
+  // NULL / тоо биш → талбар байхгүй (bot ХЭЗЭЭ Ч үлдэгдэл тооцоолохгүй)
+  if (bal == null || bal === '' || !Number.isFinite(Number(bal))) return null;
+  const balance = Number(bal);
+  const latest = opts.isLatestBalance === true;
+  const floor = validFloor(opts.budgetFloor);
+
+  // Сэрэмжлүүлэг: хязгаар хүчинтэй + доош оров + ЭНЭ мөр нь сүүлийн үлдэгдэл.
+  if (latest && floor !== null && balance < floor) {
+    return {
+      name: 'Үлдэгдэл',
+      value: `⚠️ ${fmtMoney(balance)} — доод хязгаар (${fmtMoney(floor)})-аас доош`,
+      inline: true,
+    };
+  }
+  return {
+    // Сүүлийн биш бол шошгонд тэмдэглэнэ — хуучин дүнг «одоогийн» гэж
+    // андуурахгүй (backfill/хоцорсон мэдэгдэл).
+    name: latest ? 'Үлдэгдэл' : 'Үлдэгдэл (тухайн үед)',
+    value: fmtMoney(balance),
+    inline: true,
+  };
+}
+
+/**
+ * Гүйлгээний embed бүтээх — ЦЭВЭР функц (discord.js-ийн сүлжээний дуудлага
+ * хийхгүй тул тусад нь тестлэгдэнэ).
+ *
+ * @param {object} tx     гүйлгээний мөр
+ * @param {object} [opts] `{ budgetFloor, isLatestBalance }` — balanceField-ийн
+ *        тайлбарыг үз. Өгөөгүй бол үлдэгдэл дүнгээрээ, сэрэмжлүүлэггүй,
+ *        «(тухайн үед)» шошготой гарна (хуучин дуудлага найдвартай унана).
+ */
+export function buildEmbed(tx, opts = {}) {
   const isIncome = tx.type === 'income';
   const pending = isPendingTxn(tx);
   const color = pending ? COLOR_PENDING : isIncome ? COLOR_INCOME : COLOR_EXPENSE;
   const sign = isIncome ? '+' : '-';
 
+  const bal = balanceField(tx, opts);
   const embed = new EmbedBuilder()
     .setColor(color)
     .setTitle(`${sign}${fmtMoney(tx.amount)}  ·  ${displayName(tx)}`)
@@ -53,6 +115,8 @@ export function buildEmbed(tx) {
       { name: 'Огноо', value: fmtDateTime(tx), inline: true },
       { name: 'Төрөл', value: isIncome ? 'Орлого' : 'Зарлага', inline: true },
       { name: 'Данс', value: tx.account_last4 ? '••' + tx.account_last4 : '-', inline: true },
+      // ★ Үлдэгдэл нь Огноо/Төрөл/Данс эгнээний ДАРАА — утгатай бол л нэмэгдэнэ
+      ...(bal ? [bal] : []),
       { name: 'Ангилал', value: pending ? '❓ (ангилаагүй)' : '✅ ' + tx.category, inline: false }
     );
   if (tx.is_pos === 1) embed.setFooter({ text: '🏪 POS гүйлгээ' });
@@ -135,10 +199,15 @@ export function buildComponentsFor(tx) {
  * Гүйлгээний мэдэгдэл илгээх.
  * - classified → embed + "Ангилал засах" товч
  * - pending_review → embed + ангиллын товчлуурууд
+ * @param {object} [opts] `{ budgetFloor, isLatestBalance }` — embed-ийн үлдэгдлийн
+ *        талбарт дамжина (bot.js нь poll цикл тутамд НЭГ удаа тооцож өгнө).
  * @returns {Promise<import('discord.js').Message>}
  */
-export async function sendNotification(channel, tx) {
-  return channel.send({ embeds: [buildEmbed(tx)], components: buildComponentsFor(tx) });
+export async function sendNotification(channel, tx, opts = {}) {
+  return channel.send({ embeds: [buildEmbed(tx, opts)], components: buildComponentsFor(tx) });
 }
 
-export default { buildEmbed, buildButtonRows, buildEditRow, buildComponentsFor, sendNotification, fmtMoney, fmtDate, fmtDateTime, displayName };
+export default {
+  buildEmbed, balanceField, buildButtonRows, buildEditRow, buildComponentsFor,
+  sendNotification, fmtMoney, fmtDate, fmtDateTime, displayName,
+};
