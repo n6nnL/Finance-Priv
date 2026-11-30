@@ -25,9 +25,9 @@ function decodeRows(rows) {
   return out;
 }
 
-test('ЗАРЛАГА: "Орлого" товч БАЙХГҮЙ, 11 товч', () => {
+test('ЗАРЛАГА: "Орлого" товч БАЙХГҮЙ, 12 товч', () => {
   const btns = decodeRows(buildButtonRows(42, false, 'expense'));
-  assert.equal(btns.length, 11); // 018: 12 ангилал − Орлого
+  assert.equal(btns.length, 12); // 13 ангилал − Орлого
   assert.ok(!btns.some((b) => b.label === 'Орлого'), '"Орлого" зарлагад гарах ЁСГҮЙ');
 });
 
@@ -55,11 +55,11 @@ test('эгнээнд дээд тал нь 5 товч (Discord-ийн хязга�
   }
 });
 
-// ★ 018-д ангилал 10 → 12 болсон тул мессежийн ЭГНЭЭНИЙ ТОО Discord-ийн
+// ★ Ангилал нэмэгдэх тутам мессежийн ЭГНЭЭНИЙ ТОО Discord-ийн
 // хатуу хязгаарт (мессежид 5 action row, нийт 25 товч) багтахыг ЗААВАЛ шалгана.
-// Зарлага: 11 ангилал → 3 эгнээ + "талбар засах" 1 эгнээ = 4 ≤ 5. Нөөц: 1 эгнээ,
+// Зарлага: 12 ангилал → 3 эгнээ + "талбар засах" 1 эгнээ = 4 ≤ 5. Нөөц: 1 эгнээ,
 // өөрөөр хэлбэл ангилал 20 хүрэхэд энэ тест УНАНА (тэр үед хуудаслалт хэрэгтэй).
-test('★ мессежийн эгнээ ≤5, товч ≤25 (12 ангилал дээр ч багтана)', () => {
+test('★ мессежийн эгнээ ≤5, товч ≤25 (13 ангилал дээр ч багтана)', () => {
   for (const type of ['expense', 'income']) {
     const tx = { id: 9, type, is_pos: 0, status: 'pending_review', category: null };
     const comps = buildComponentsFor(tx);
@@ -70,12 +70,12 @@ test('★ мессежийн эгнээ ≤5, товч ≤25 (12 ангилал 
   }
   // Зарлага дээрх бодит тоо (регресс — өсөхөд анхаарал татна)
   const expense = buildComponentsFor({ id: 9, type: 'expense', is_pos: 0, status: 'pending_review', category: null });
-  assert.equal(expense.length, 4, '11 ангилал → 3 эгнээ + талбарын эгнээ');
+  assert.equal(expense.length, 4, '12 ангилал → 3 эгнээ + талбарын эгнээ');
 });
 
-test('type өгөөгүй (хуучин дуудлага) → бүх 12 товч, задаргаа зөв (fail-open)', () => {
+test('type өгөөгүй (хуучин дуудлага) → бүх 13 товч, задаргаа зөв (fail-open)', () => {
   const btns = decodeRows(buildButtonRows(42, false));
-  assert.equal(btns.length, 12);
+  assert.equal(btns.length, 13);
   for (const b of btns) assert.equal(b.decoded, b.label);
 });
 
@@ -88,6 +88,6 @@ test('buildComponentsFor нь tx.type-г builder рүү дамжуулна', () 
 
   const expense = { id: 8, type: 'expense', is_pos: 1, status: 'pending_review', category: null };
   const expBtns = decodeRows(buildComponentsFor(expense).slice(0, -1));
-  assert.equal(expBtns.length, 11);
+  assert.equal(expBtns.length, 12);
   assert.ok(!expBtns.some((b) => b.label === 'Орлого'));
 });

@@ -7,12 +7,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CATEGORIES, categoryById, idOfCategory, encodeButtonId, encodeModalId, parseId } from '../categories.js';
 
-test('12 ангилал (018-д 2 нэмэгдсэн, ТӨГСГӨЛД)', () => {
-  assert.equal(CATEGORIES.length, 12);
+test('13 ангилал (ТӨГСГӨЛД нэмэгддэг)', () => {
+  assert.equal(CATEGORIES.length, 13);
   assert.equal(CATEGORIES[0], 'Гадуур хооллолт');
   assert.equal(CATEGORIES[9], 'Бусад');          // хуучин эрэмбэ ХӨДӨЛӨӨГҮЙ
   assert.equal(CATEGORIES[10], 'Эрүүл мэнд');
   assert.equal(CATEGORIES[11], 'Орон сууц & коммунал');
+  assert.equal(CATEGORIES[12], 'Аялал жуулчлал');
 });
 
 test('categoryById / idOfCategory', () => {

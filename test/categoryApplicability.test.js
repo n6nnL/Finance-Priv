@@ -25,12 +25,21 @@ test('"Шилжүүлэг & гэр бүл" ба "Бусад" — ХОЁУЛАН�
   }
 });
 
-test('үлдсэн 7 ангилал — зөвхөн зарлага', () => {
-  const expenseOnly = [
-    'Гадуур хооллолт', 'Хүнсний зүйл', 'Тээвэр', 'Захиалга & сервис',
-    'Боловсрол', 'Чөлөөт цаг / зугаа цэнгэл', 'Хувцас / гоо сайхан',
-  ];
-  assert.equal(expenseOnly.length, 7);
+// ★ ДИНАМИК: өмнө нь 7 нэрийн ХАТУУ массив байсан тул 018-д нэмэгдсэн
+// `health`/`housing` хоёр энд ОРООГҮЙ хоцорсон (хоцрогдол чимээгүй үүссэн).
+// Одоо `CATEGORY_APPLICABILITY`-ээс ӨӨРӨӨ гаргана — шинэ ангилал нэмэгдэх
+// тутам энэ тест автоматаар түүнийг хамарна, гараар засах шаардлагагүй.
+test('ЗӨВХӨН зарлагын ангилал бүр: expense=true, income=false', () => {
+  const expenseOnly = CATEGORIES.filter((c) => {
+    const app = CATEGORY_APPLICABILITY[c];
+    return Array.isArray(app) && app.length === 1 && app[0] === 'expense';
+  });
+  // Регресс: жагсаалт ХООСОН болох (эсвэл сэжигтэй багасах) бол дүрэм эвдэрсэн
+  assert.ok(expenseOnly.length >= 10, `зөвхөн-зарлага ангилал ${expenseOnly.length} — хэт бага`);
+  // ★ Хамрах хүрээний нотолгоо: 018/травел-ийн ангиллууд ЗААВАЛ дотор байна
+  for (const must of ['Эрүүл мэнд', 'Орон сууц & коммунал', 'Аялал жуулчлал']) {
+    assert.ok(expenseOnly.includes(must), `${must} — зөвхөн-зарлага байх ЁСТОЙ`);
+  }
   for (const c of expenseOnly) {
     assert.equal(isCategoryAllowedFor(c, 'expense'), true, `${c} expense`);
     assert.equal(isCategoryAllowedFor(c, 'income'), false, `${c} income`);
@@ -50,16 +59,16 @@ test('type тодорхойгүй (null/undefined/танихгүй) → хязг
   assert.equal(isCategoryAllowedFor('Орлого', 'huuramch'), true);
 });
 
-test('CATEGORY_APPLICABILITY нь 10 ангилал БҮРИЙГ хамарна', () => {
+test('CATEGORY_APPLICABILITY нь ангилал БҮРИЙГ хамарна (динамик)', () => {
   for (const c of CATEGORIES) {
     assert.ok(Array.isArray(CATEGORY_APPLICABILITY[c]), `${c} — applicability алга`);
     assert.ok(CATEGORY_APPLICABILITY[c].length > 0, `${c} — хоосон олонлог`);
   }
 });
 
-test('categoriesFor: зарлагад 11 (Орлого-гүй), орлогод 3', () => {
+test('categoriesFor: зарлагад 12 (Орлого-гүй), орлогод 3', () => {
   const exp = categoriesFor('expense');
-  assert.equal(exp.length, 11); // 018: 12 ангилал − Орлого
+  assert.equal(exp.length, 12); // 13 ангилал − Орлого
   assert.ok(!exp.includes(INCOME_CATEGORY), 'зарлагад "Орлого" БАЙХ ЁСГҮЙ');
 
   const inc = categoriesFor('income');

@@ -1,29 +1,22 @@
 // Ангиллын нэр/metadata (emoji/hex) + хуучин нэрийн mapping нь config/categories.js-д
-// (★ single source). Энд зөвхөн frontend-ийн Tailwind badge өнгө + туслах функц.
+// (★ single source). Энд зөвхөн frontend-ийн туслах функцууд.
+//
+// ⚠️ ТҮҮХ: энд `CATEGORY_COLORS` (10 ангиллын Tailwind badge класс) + `catColor()`
+//    байсан. Тэр нь ангиллын өнгийг `CATEGORY_META`-аас ГАДНА ХАТУУ бичсэн
+//    ХОЁР ДАХЬ эх сурвалж байсан бөгөөд 018-д нэмэгдсэн 2 ангилал тэнд
+//    ОРООГҮЙ (чимээгүй «Бусад»-ын сааралд унах эрсдэлтэй). Grep-ээр
+//    `catColor`-ыг dashboard-д ХЭН Ч импортлоогүй нь батлагдсан — бодит
+//    рендер нь ҮРГЭЛЖ `catHex()` / `catEmoji()`-гаар (= `CATEGORY_META`,
+//    динамик) явдаг. Тиймээс «Аялал жуулчлал» нэмэхэд dead code-ыг УСТГАВ
+//    (§13.9 — дундын логик `config/`-д, давхардсан эх сурвалж байж БОЛОХГҮЙ).
+//    Badge-ийн өнгө дахин хэрэгтэй болбол `catHex()` + `hexTint()`-ийг л
+//    хэрэглэ, шинэ hard-code map БҮҮ үүсгэ.
 import { OLD_TO_NEW, CATEGORY_META } from '../../../config/categories.js';
 import { ubTimeLabel } from '../../../config/txfields.js';
-
-export const CATEGORY_COLORS = {
-  'Гадуур хооллолт': 'bg-green-100 text-green-800',
-  'Хүнсний зүйл': 'bg-lime-100 text-lime-800',
-  'Тээвэр': 'bg-amber-100 text-amber-800',
-  'Орлого': 'bg-emerald-100 text-emerald-800',
-  'Шилжүүлэг & гэр бүл': 'bg-blue-100 text-blue-800',
-  'Захиалга & сервис': 'bg-indigo-100 text-indigo-800',
-  'Боловсрол': 'bg-purple-100 text-purple-800',
-  'Чөлөөт цаг / зугаа цэнгэл': 'bg-pink-100 text-pink-800',
-  'Хувцас / гоо сайхан': 'bg-rose-100 text-rose-800',
-  'Бусад': 'bg-slate-200 text-slate-700',
-};
 
 export function catLabel(c) {
   if (c == null) return 'Ангилаагүй';
   return OLD_TO_NEW[c] || c;
-}
-export function catColor(c) {
-  if (c == null) return 'bg-orange-100 text-orange-700';
-  const name = OLD_TO_NEW[c] || c;
-  return CATEGORY_COLORS[name] || 'bg-slate-200 text-slate-700';
 }
 export function catEmoji(c) {
   if (c == null) return '⏳';

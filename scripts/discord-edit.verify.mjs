@@ -59,9 +59,9 @@ try {
   assert.ok(firstId.startsWith('c|6|'), `pending → ангиллын товч, ${firstId}`);
   ok('pending_review мессеж → ангиллын товчлуурууд (Prompt 2 хадгалагдсан)');
 
-  // select зөвхөн 10 ангилалтай (free text биш)
-  assert.strictEqual(CATEGORIES.length, 12);
-  ok(`Select-д зориулсан ангилал = 12 (018-д +2): ${CATEGORIES.join(', ')}`);
+  // select зөвхөн канон ангилалтай (free text биш)
+  assert.strictEqual(CATEGORIES.length, 13);
+  ok(`Select-д зориулсан ангилал = 13: ${CATEGORIES.join(', ')}`);
 
   // ---------- [B] Verification 1: category edit → persist + manually_edited + override ----------
   console.log('\n[B] Discord category edit (PATCH /:id/category) — persist + override');

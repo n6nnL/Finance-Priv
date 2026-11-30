@@ -20,7 +20,7 @@ import {
 // ---------- Шинэ хоёр ангилал ----------
 
 test('018: хоёр шинэ ангилал ТӨГСГӨЛД нэмэгдсэн, хуучин эрэмбэ хөдлөөгүй', () => {
-  assert.equal(CATEGORIES.length, 12);
+  assert.equal(CATEGORIES.length, 13);
   assert.equal(CATEGORIES[10], 'Эрүүл мэнд');
   assert.equal(CATEGORIES[11], 'Орон сууц & коммунал');
   // Хуучин 10-ын эрэмбэ ЯГ хэвээр
@@ -48,7 +48,7 @@ test('★ 018: шинэ хоёр ангилал ЗӨВХӨН ЗАРЛАГА (app
   const inc = categoriesFor('income');
   assert.deepEqual(inc, ['Орлого', 'Шилжүүлэг & гэр бүл', 'Бусад'], 'орлогын жагсаалт өсөх ЁСГҮЙ');
   const exp = categoriesFor('expense');
-  assert.equal(exp.length, 11);
+  assert.equal(exp.length, 12);
   assert.ok(exp.includes('Эрүүл мэнд') && exp.includes('Орон сууц & коммунал'));
   // Bot-ын id-тай хосууд дээр ч
   assert.ok(listCategoriesWithIdFor('expense').some((o) => o.id === 'health'));
