@@ -9,6 +9,10 @@
 //                                  ?range=7d|30d|90d|180d|365d (сервер today-гоос
 //                                  тооцно) ЭСВЭЛ ?from=YYYY-MM-DD[&to=YYYY-MM-DD]
 //                                  (custom, to сонголт — өгөхгүй бол өнөөдөр).
+//    GET  /api/analytics/by-category/transactions?month=YYYY-MM&category=<нэр>
+//                                — 021: тэр сар+ангиллын хувин дахь ГҮЙЛГЭЭНҮҮД
+//                                  (dashboard-ын accordion drill-down). Хамруулах
+//                                  дүрэм нь by-category-тай ЯГ ИЖИЛ (дундын SQL).
 //    GET  /api/categories       — боломжит ангиллын жагсаалт (dropdown-д)
 //    POST /api/ai-categorize    — AI ангилал санал { description }
 //    GET  /api/overrides        — learned override жагсаалт
@@ -78,6 +82,32 @@ export function createMetaRouter({ db, ai }) {
       });
     } catch (err) {
       logger.error('GET /analytics/by-category алдаа', { err: err?.message });
+      return res.status(500).json({ status: 'error', error: 'Internal Server Error' });
+    }
+  });
+
+  // ---- GET /api/analytics/by-category/transactions?month=YYYY-MM&category=<нэр> ----
+  //  ★ 021 — «Мөнгө юунд урссан» картын ангиллын мөрийг газар дээрээ нээх
+  //  (accordion) drill-down. READ-ONLY.
+  //  `category` нь ДЭЭРХ by-category-ийн буцаасан хувингийн ЯГ ТЭР утга:
+  //  ангиллын НЭР (DB-д хадгалагддаг утга) эсвэл 'Ангилаагүй' псевдо-хувин.
+  //  ⚠️ Индексээр БИШ (§13.12); танихгүй нэрийг ТААМАГЛАХГҮЙ → хоосон жагсаалт.
+  //  ⚠️ Хамруулах дүрэм нь by-category-тай ЯГ ИЖИЛ — db.js-ийн дундын
+  //  фрагментээр (нийлбэр нь мөрөнд харагдах дүнтэй ТААРАХ ЁСТОЙ).
+  router.get('/analytics/by-category/transactions', (req, res) => {
+    try {
+      const month = String(req.query.month || '');
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return res.status(400).json({ status: 'error', error: 'month нь YYYY-MM (01–12) хэлбэртэй байх ёстой' });
+      }
+      const category = String(req.query.category ?? '');
+      if (!category) {
+        return res.status(400).json({ status: 'error', error: 'category параметр шаардлагатай' });
+      }
+      const out = db.getByCategoryTransactions(req.userId, month, category);
+      return res.status(200).json({ status: 'ok', ...out });
+    } catch (err) {
+      logger.error('GET /analytics/by-category/transactions алдаа', { err: err?.message });
       return res.status(500).json({ status: 'error', error: 'Internal Server Error' });
     }
   });

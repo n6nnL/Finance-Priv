@@ -134,7 +134,7 @@ D:\Claude\
 | `Filters.jsx` | Хайлт, төрөл, олон ангилал, огнооны муж, дүнгийн муж |
 | `TransactionTable.jsx` | Жагсаалт + хуудаслалт (50/хуудас) + мөр дээр дарахад **expand панель** (`RowPanel`): ангилал chip-үүд, талбар засах (POS→Газрын нэр / бусад→Шалтгаан — `transactionActions`-оос), `applyToAll` checkbox (**default OFF**, ангилал өөрчлөгдөөгүй үед disabled), optimistic update + алдаанд rollback. **Хасалтын тэмдэглэгээ** (016): `excluded_amount>0` мөрөнд teal badge — хэсэгчилсэн бол `↩ 55,000₮ буцаагдсан` + дүнгийн доор `цэвэр 35,000₮`, бүрэн бол `↩ Төсвөөс хасагдсан`. Мөрийн дүн **ҮРГЭЛЖ БҮТЭН** (үлдэгдэлд бүтнээрээ тоологдсон); тэмдэглэгээ нь ангиллын нийлбэр яагаад бага байгааг тайлбарлана. **017:** огнооны нүдэнд `title="Банкны мэдэгдэл ирсэн: 14:32"` (hover) + expand панелийн эхэнд `🕒 … 2026-08-05 · 14:32` (touch-д tooltip гардаггүй тул); `email_received_at` NULL бол **хоёулаа огт гарахгүй**, огноо хэвээр. **018:** `RowPanel`-ийн ангиллын chip-үүд мөрийн `row.type`-аар шүүгдэнэ (`isCategoryAllowedFor`) — зарлагад "Орлого", орлогод зарлагын ангилал ГАРАХГҮЙ |
 | `PendingReview.jsx` | Ангилаагүй гүйлгээний шар banner + баталгаажуулах modal. Талбарын шошго `detailFieldFor()`-оос, `applyToAll` checkbox **default OFF**. **018:** ангиллын chip-үүд мөрийн `t.type`-аар шүүгдэнэ (`isCategoryAllowedFor`) — зарлагад "Орлого" ГАРАХГҮЙ; AI санал ч мөн шүүгдэнэ (боломжгүй саналыг ★-аар онцлохгүй) |
-| `Analyze.jsx` | Сараар орлого/зарлага (1/3/12 сар), ангиллын задаргаа, `BalanceHistory`-г агуулна |
+| `Analyze.jsx` | Сараар орлого/зарлага (1/3/12 сар), ангиллын задаргаа, `BalanceHistory`-г агуулна. **021 — «Мөнгө юунд урссан» картын ангиллын мөр бүр ACCORDION (READ-ONLY):** мөр дээр дарахад ЯГ ТЭР МӨРНИЙ ДООР тухайн сар+ангиллын гүйлгээнүүд газар дээрээ нээгдэнэ (`GET /analytics/by-category/transactions`, `lib/analytics.js`-ээр). Нэг зэрэг ЗӨВХӨН НЭГ нээлттэй; сарын dropdown солигдвол хаагдаж кэш ЦЭВЭРЛЭГДЭНЭ. Lazy — мөр **первый** удаа нээгдэхэд л татна, `month+category` түлхүүрээр кэшлэнэ. Мөрийн толгой нь `<button aria-expanded>`, эргэдэг chevron-той; өндрийн transition нь CSS `grid-template-rows: 0fr→1fr` (шинэ dependency БАЙХГҮЙ). 3 төлөв: skeleton / хоосон / алдаа («Дахин оролдох» товчтой). >20 мөр бол эхний 20 + «Бүгдийг харах (N)». ⚠️ Гүйлгээний дүн нь **ЦЭВЭР** (`amount − excluded_amount`) — `TransactionTable`-ийн ЭСРЭГ (тэр нь бүртгэл тул бүтэн дүн): энд жагсаалтын нийлбэр нь bar-д харагдах дүнтэй **ТААРАХ** ёстой, хасалттай мөрд `↩ X хасав · бүтэн Y` бүдэг мөр нэмэгдэнэ. Хөлд `N гүйлгээ · нийт дүн`. Donut/bar-ын стиль ХӨНДӨГДӨӨГҮЙ; 360px дээр `N×` нуугдаж ангиллын нэр үгийн заагаар мөр тасарна |
 | `BalanceHistory.jsx` | Өдөр тутмын **үлдэгдлийн график** (7х/30х/3с/6с/1ж preset эсвэл custom муж), цэг дээр даран тухайн өдрийн гүйлгээний задаргаа |
 | `DebtLedger.jsx` | **Өр төлбөрийн дэвтэр** — `Analyze.jsx`-ийн дотор (Календарь БИШ). Хоёр харагдац: «Үлдэгдэл» (хүн × валют бүрийн цэвэр өр — "Болд танд 30,000₮ өртэй") ба «Түүх» (бүх зээл/зээлүүлэлт/хаалт). Нэмэх форм (хэн/чиглэл/дүн/валют/огноо/тэмдэглэл + **холбох гүйлгээ сонгогч** + **«Энэ гүйлгээнээс тухайн хүний хэсэг»** талбар — 016, гүйлгээ сонгосон үед л гарна: default = бичлэгийн дүн, дээд хязгаар = гүйлгээний хасагдаагүй үлдэгдэл, «Ангилалд үлдэх таны зарлага» шууд харагдана, хэтэрвэл/валют зөрвөл Хадгалах товч түгждэг), хаах/нээх/устгах. Түүхийн мөрөнд `🔗 #id · 30,000₮ хасав`. EUR-ийг эх валютаар харуулж, ханш байвал `≈ ₮` нэмнэ. **Бүх арифметик `lib/debt.js`-д** |
 | `Calendar.jsx` | Сарын хуанли: цалингийн өдөр, захиалга, хувийн event. `Planner`, `Settings`, `BudgetTracker`, `ManualSavings`-г агуулна |
@@ -147,6 +147,7 @@ D:\Claude\
 | lib | Юу хийдэг |
 |---|---|
 | `api.js` | JWT client. Бүх дуудалт relative `/api/...`. 401 → refresh-ээр нэг удаа автомат дахин оролдоно. `consumeAuthFragment()` (Google callback-ийн `#token`). `patchCategory` / `updateFields` (тэмдэглэл+газрын нэр) / `updateNote` (back-compat) |
+| `analytics.js` | **021** — Шинжилгээний **lazy drill-down** дуудалт: `byCategoryTransactions(month, category)`. READ-ONLY (POST/PATCH ОГТ байхгүй). ⚠️ `api.js`-ийн `req()` экспортлогдоогүй тул энд нимгэн authed `fetch`; **refresh-ийн логикийг ХУУЛААГҮЙ** — 401 гарвал `api.byCategory()`-г дайруулж refresh-ийг ТҮҮГЭЭР хийлгээд НЭГ л удаа дахин оролдоно (§13.9) |
 | `budget.js` | Огноо/циклийн **цэвэр логик** (React-гүй, тестлэгдсэн). Санхүүгийн дүн ХАТУУ БИЧИГДЭХГҮЙ — settings-ээс дамжина |
 | `debt.js` | Өрийн **цэвэр логик** (React-гүй, тестлэгдсэн): `netBalances()` (хүн × валют — ⚠️ MNT ба EUR ХЭЗЭЭ Ч хооронд цэвэрших ЁСГҮЙ), `groupByCounterparty`, `totalsByCurrency`, `eurToMntDisplay` (ханшгүй бол **null**, хуурамч тоо гаргахгүй), `balancePhrase` (монгол өгүүлбэрийн бүтэц). **016:** `effectiveShare(entry)` (`exclusionShare ?? amount`), `remainingExcludable(txn)` (`amount − excluded_amount`, сөрөг болохгүй), `exclusionMarker(txn)` (`null` / `{full, excluded, net}`) |
 | `format.js` | `money()`, `catLabel/catEmoji/catHex`, `displayDesc()`, **дүнг нуух горим** (`applyAmountsMasked`, localStorage), **017:** `txnTimeLabel(row)` / `txnTimeTitle(row)` (`email_received_at` → УБ `HH:mm`; NULL бол `null`/`undefined` → tooltip огт нэмэгдэхгүй) |
@@ -288,6 +289,7 @@ D:\Claude\
 | GET | `/summary` | Шүүлттэй нийт орлого/зарлага |
 | GET | `/monthly?months=12` | Сараар |
 | GET | `/analytics/by-category?month=YYYY-MM` | Сарын ангиллын задаргаа |
+| GET | `/analytics/by-category/transactions?month=YYYY-MM&category=<нэр>` | **021 — дээрх хувингийн ГҮЙЛГЭЭНҮҮД** (dashboard-ын accordion drill-down, READ-ONLY). `category` нь by-category-ийн буцаасан хувингийн **ЯГ ТЭР утга**: ангиллын **НЭР** (DB-д хадгалагддаг утга) эсвэл `'Ангилаагүй'` псевдо-хувин — ⚠️ индекс/дарааллаар БИШ (§13.12), танихгүй нэрийг **ТААМАГЛАХГҮЙ** → хоосон жагсаалт. ⚠️ Хамруулах дүрэм нь `by-category`-тай **ЯГ ИЖИЛ**: `db.js`-ийн дундын `CATEGORY_BUCKET_SQL` + `monthFlowWhere()` фрагментүүд (давхардсан predicate бичихийг ХОРИГЛОНО — зөрвөл жагсаалтын нийлбэр мөрийн дүнтэй чимээгүй таарахаа болино). Зөвхөн ЗАРЛАГА · `txn_date` NOT NULL · `excluded_from_budget=0` · `project_id IS NULL`. Хариу `{status:'ok', month, category, rows, total, count}`; мөр бүр `id, txn_date, description, merchant_place, note, amount, excluded_amount` (**шинэ нь дээр**; `amount` нь БҮТЭН дүн). `total` нь **ЦЭВЭР** нийлбэр = `by-category`-ийн тэр хувингийн `total`, `count` нь түүний `count`. **Хуудаслалт ЗОРИУД БАЙХГҮЙ** (нийлбэр таарах гэрээг хадгалахын тулд). Буруу `month` / `category` дутуу → 400 |
 | GET | `/balance` | **Одоогийн үлдэгдэл** = сүүлийн `account_balance`-тай мөр. Байхгүй бол `null` |
 | GET | `/balance-history?range=90d\|from=&to=` | Өдөр тутмын үлдэгдлийн сэргээлт + өдөр бүрийн гүйлгээ (drill-down) + `gaps`. Anchor байхгүй бол `available:false` (**хуурамч тоо хэзээ ч гаргахгүй**) |
 | GET | `/fx-rates` | Амьд USD/EUR→MNT (провайдер унавал 502) |
@@ -786,21 +788,21 @@ Discord / Telegram / Website гурвуулан **ижил чадвартай**.
 
 ---
 
-## 12. Тест (нийт **439**, бүгд `node --test`)
+## 12. Тест (нийт **448**, бүгд `node --test`)
 
 ⚠️ Root дээрх `npm test` (= `node --test`) нь **recursive** тул доорх БҮХ багцыг
-(api/telegram/discord/dashboard оруулаад) нэг дор ажиллуулж **439** гэж мэдээлдэг.
+(api/telegram/discord/dashboard оруулаад) нэг дор ажиллуулж **448** гэж мэдээлдэг.
 Багц бүрийг тусад нь ажиллуулах командыг баруун баганад бичив.
 ⚠️ Git Bash дээр `node --test test/` нь заримдаа "MODULE_NOT_FOUND" өгдөг —
 `node --test test/*.test.js` гэж glob-оор бичвэл найдвартай.
-⚠️ **439 гэдэг тоо нь `golomt 15`-ыг (§14-ийн загварын guard-ийн 3 тест)
+⚠️ **448 гэдэг тоо нь `golomt 15`-ыг (§14-ийн загварын guard-ийн 3 тест)
 оруулсан.** Тэр guard-ийн КОД (`src/parsers/golomt.js`, `src/index.js`,
 `test/golomt.test.js`) нь энэ commit-д ОРООГҮЙ — тусдаа commit-оор ирнэ.
-Зөвхөн энэ commit-ийн модоор ажиллуулбал `golomt 12` → нийт **436**.
+Зөвхөн энэ commit-ийн модоор ажиллуулбал `golomt 12` → нийт **445**.
 
 | Багц | Тоо | Ажиллуулах |
 |---|---|---|
-| API | **253** (api 12, auto-classify 3, balance-history 18, balance 6, budget-status 12, budget 8, category-applicability 11, dashboard 17, debt-ledger 19, debt-repayment 26, email-received-at 6, gmail-auth 12, google-auth 11, google-provider 3, manual-savings 16, partial-exclusion 12, projects 20, subcategory 18, telegram 6, token-crypto 7, **travel-category 10**) | `cd api && npm test` |
+| API | **262** (api 12, auto-classify 3, balance-history 18, balance 6, **by-category-drilldown 9**, budget-status 12, budget 8, category-applicability 11, dashboard 17, debt-ledger 19, debt-repayment 26, email-received-at 6, gmail-auth 12, google-auth 11, google-provider 3, manual-savings 16, partial-exclusion 12, projects 20, subcategory 18, telegram 6, token-crypto 7, travel-category 10) | `cd api && npm test` |
 | Дундын (`test/`) | **87** (golomt 15, categorize 10, shared 4, transactionActions 7, emailReceivedAt 5, categoryApplicability 9, categoryStableId 6, categoryButtonId 6, subcategories 11, **travelCategory 10**, **travelDryrun 4**) | `node --test test/*.test.js` |
 | Listener модуль | **12** (accounts 4, manager 4, balanceAlert 4) | `node --test src/*.test.js` |
 | Telegram | **23** (db 10, isolation 2, category-filter 6, **travel-picker 5**) | `cd telegram && npm test` |
@@ -820,6 +822,16 @@ allocation + `budget-status.byCategory`, **схем хөндөөгүй** ·
 эгнээ ≤5 / товч ≤25, `callback_data` ≤64 байт, customId ≤100, ТОГТМОЛ id,
 орлогод гарахгүй, **POS/POS биш modal урсгал ӨӨРЧЛӨГДӨӨГҮЙ** ·
 `test/travelDryrun.test.js` (4) — **dry-run скриптийн ТЭГ БИЧИЛТ**.
+
+**021-ийн тестүүд (9 шинэ, 2026-12-01):** `api/test/by-category-drilldown.test.js` —
+★ **drill-down-ийн цэвэр нийлбэр ба мөрийн тоо нь `by-category`-ийн хувинтай ЯГ
+ТЭНЦЭНЭ** (хэсэгчилсэн хасалт оруулаад), ★ **сарын БҮХ хувин нэг бүрчлэн тэнцэж,
+нийлбэр нь `totalExpense`-тэй таарна** (predicate давхардахаас хамгаалах цорын
+ганц түгжээ), БҮРЭН хасагдсан / төслийн / орлогын / `txn_date` NULL мөр
+ОРОХГҮЙ, `'Ангилаагүй'` хувин нь `category IS NULL` БА `status='pending_review'`
+хоёуланг агуулж тэдгээр нь ангилалдаа ОРОХГҮЙ, ★ **per-user isolation**,
+талбарын гэрээ + эрэмбэ (шинэ нь дээр), валидаци (буруу `month`/дутуу
+`category` → 400, танихгүй ангилал → хоосон), токенгүй → 401.
 
 Загвар: API тестүүд жинхэнэ `createApp()`-г `:memory:` DB дээр ачаалж, HTTP түвшинд шалгана
 (mock биш). Цэвэр логик (budgetCycle, balanceHistory, budget.js, manager.js,
@@ -993,10 +1005,51 @@ PATCH огт дуудагдахгүй → мөр `pending_review` хэвээр, 
 
 ---
 
-## 15. Одоогийн төлөв (2026-11-30)
+## 15. Одоогийн төлөв (2026-12-01)
 
 - Серверт 4 pm2 процесс online, домейн амьд.
-- **★ СҮҮЛИЙН АЖИЛ — ШИНЭ АНГИЛАЛ «АЯЛАЛ ЖУУЛЧЛАЛ ✈️» (`travel`, `#702BA1`)
+- **★ СҮҮЛИЙН АЖИЛ — «МӨНГӨ ЮУНД УРССАН» КАРТЫН ACCORDION DRILL-DOWN (021)
+  (⚠️ DEPLOY ХИЙГДЭЭГҮЙ — owner батлахыг хүлээж байна):**
+  Ангиллын мөр дээр дарахад ЯГ ТЭР МӨРНИЙ ДООР тухайн сарын гүйлгээнүүд
+  газар дээрээ нээгддэг боллоо. **ЗӨВХӨН УНШИХ** — гүйлгээ засах/ангилал
+  солих ямар ч функц НЭМЭГДЭЭГҮЙ. Хөндсөн файлууд: `api/db.js`,
+  `api/routes/meta.js`, `dashboard/src/lib/analytics.js` (ШИНЭ),
+  `dashboard/src/components/Analyze.jsx`, `api/test/by-category-drilldown.test.js` (ШИНЭ).
+  1. **Одоо байгаа `GET /transactions`-ыг АШИГЛААГҮЙ — ЯГ ИЖИЛ олонлог
+     БУЦААДАГГҮЙ:** тэр нь `excluded_from_budget=0` ба `project_id IS NULL`
+     шүүлтгүй (ЗОРИУД, §14), `'Ангилаагүй'` псевдо-хувинг (`category IS NULL
+     OR status='pending_review'`) илэрхийлэх БОЛОМЖГҮЙ, бас ангилалтай ч
+     `pending_review` мөрийг тэр ангилалдаа буруугаар тооцно. Тиймээс шинэ
+     endpoint `GET /analytics/by-category/transactions` нэмэгдэв (§5).
+  2. **★ НИЙЛБЭР ТААРНА — дундын SQL фрагмент.** `db.js`-д
+     `CATEGORY_BUCKET_SQL` + `monthFlowWhere(type)` гаргаж авч, `getByCategory`
+     болон шинэ `getByCategoryTransactions` ХОЁУЛАА түүнийг хэрэглэнэ.
+     ⚠️ Шинэ шинжилгээний query нэмэхдээ predicate-ыг ДАХИН БИЧИХГҮЙ —
+     зөрвөл жагсаалтын нийлбэр мөрийн дүнтэй **чимээгүй** таарахаа болино.
+     `api/test/by-category-drilldown.test.js`-ийн «БҮХ хувин нэг бүрчлэн
+     тэнцэнэ» тест нь яг энэ зөрүүг барина.
+  3. **Хуудаслалт ЗОРИУД БАЙХГҮЙ** (нийлбэрийн гэрээг хадгалахын тулд);
+     клиент тал эхний 20-г үзүүлж «Бүгдийг харах (N)»-ээр үлдсэнийг нээнэ.
+  4. **Lazy + кэш** — мөр первый удаа нээгдэхэд л татна, `month+category`
+     түлхүүрээр кэшлэж, сар солигдоход ЦЭВЭРЛЭНЭ (нээлттэй мөр ч хаагдана).
+  5. **Нүдээр шалгагдсан** (жинхэнэ build, `:memory:` DB-тэй түр сервер дээр
+     28 мөр тарьж): дэлгэц дээр гарсан 28 цэвэр дүнгийн нийлбэр = bar-ын
+     `615,750₮` ЯГ ТААРСАН · нэг зэрэг зөвхөн нэг мөр нээлттэй · сар солиход
+     хаагдсан · 3 төлөв (skeleton / хоосон / алдаа+«Дахин оролдох») ажилласан ·
+     **360px:** `scrollWidth === 360` (хэвтээ scroll БАЙХГҮЙ), панелийн
+     хамгийн жижиг текст **13px**, хэтэрсэн элемент 0 · donut/bar-ын стиль
+     ӨӨРЧЛӨГДӨӨГҮЙ.
+  6. **Шинэ 9 тест** (api 253 → **262**, root 439 → **448**, бүгд ногоон).
+     Dashboard `npm run build` ✅.
+  7. ⚠️ **`dashboard/src/lib/api.js` ЗОРИУД ХӨНДӨГДӨӨГҮЙ** — шинэ дуудалт нь
+     тусдаа `dashboard/src/lib/analytics.js` модульд. Refresh-ийн логик
+     ХУУЛБАРЛАГДААГҮЙ (§13.9): 401 үед `api.byCategory()`-г дайруулж
+     `req()`-ийн refresh-ийг ашиглаад нэг л удаа дахин оролдоно.
+  8. **DEPLOY:** энэ бол **бүтэн deploy** (dashboard-only БИШ) — API код
+     (`db.js` + `meta.js`) өөрчлөгдсөн тул серверт `git pull` + **`pm2 reload`**
+     ЗААВАЛ, дараа нь `dashboard/dist` build+scp. Миграц БАЙХГҮЙ (схем
+     хөндөөгүй), өгөгдөлд бичилт БАЙХГҮЙ (бүх зам READ-ONLY).
+- **★ ӨМНӨХ АЖИЛ — ШИНЭ АНГИЛАЛ «АЯЛАЛ ЖУУЛЧЛАЛ ✈️» (`travel`, `#702BA1`)
   (⚠️ DEPLOY ХИЙГДЭЭГҮЙ — owner батлахыг хүлээж байна):**
   13 дахь дээд түвшний ЗАРЛАГЫН ангилал, `CATEGORIES`-ийн **ТӨГСГӨЛД**.
   Хөндсөн үйлдвэрлэлийн код: **`config/categories.js` (гол)**, `api/ai.js`

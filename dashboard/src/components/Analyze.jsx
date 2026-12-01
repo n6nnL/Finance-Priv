@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
-import { money, catLabel, catEmoji, catHex } from '../lib/format.js';
+import { byCategoryTransactions } from '../lib/analytics.js';
+import { money, catLabel, catEmoji, catHex, displayDesc } from '../lib/format.js';
 import BalanceHistory from './BalanceHistory.jsx';
 import DebtLedger from './DebtLedger.jsx';
 
@@ -9,6 +10,10 @@ const PERIODS = [
   { id: 3, label: '3 сар' },
   { id: 12, label: 'Жил' },
 ];
+
+// Accordion-д нэг дор харуулах мөрийн дээд хязгаар — үүнээс дээш бол
+// «Бүгдийг харах (N)» товч гарна (урт сар дэлгэцийг дүүргэхээс сэргийлнэ).
+const PAGE = 20;
 
 function monthShort(m) {
   const match = String(m || '').match(/^(\d{4})-(\d{2})$/);
@@ -20,11 +25,104 @@ function monthLabel(m) {
   return x ? `${x[1]} оны ${Number(x[2])}-р сар` : String(m || '');
 }
 
+// Accordion дахь гүйлгээний огноо — жагсаалт нь НЭГ сарын дотор тул 'MM-DD'
+// хангалттай (360px дээр `dateLabel()`-ийн "6-р сарын 10" хэтэрхий өргөн).
+function mdLabel(d) {
+  const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[2]}-${m[3]}` : '—';
+}
+
 // API нь ангилаагүйг 'Ангилаагүй' мөрөөр буцаадаг. format.js-ийн emoji/өнгөний
 // тусгай (⏳ / улбар шар) дүрэм нь null-ээр түлхүүрлэдэг тул түүн рүү буулгана.
 const metaKey = (c) => (c === 'Ангилаагүй' ? null : c);
 
 const cardCls = 'bg-cream-card border border-cream-border rounded-card p-[22px]';
+
+// Гүйлгээний ЦЭВЭР дүн — шинжилгээний хувинд яг үүгээр тоологддог
+// (`amount − excluded_amount`, §14 / migration 016).
+const netOf = (t) => Number(t.amount) - Number(t.excluded_amount || 0);
+
+/**
+ * Ангиллын мөрийн ДООР газар дээрээ нээгдэх гүйлгээний жагсаалт (021, READ-ONLY).
+ * ⚠️ Гол дүн нь ЦЭВЭР дүн — учир нь дээрх bar/donut-д яг тэр тоо нийлбэрлэгддэг
+ *    тул хэрэглэгч жагсаалтыг нийлүүлж шалгах боломжтой байх ёстой. Хасалттай
+ *    мөрд бүтэн дүнг бүдэг мөрөөр хажууд бичнэ (`TransactionTable`-д үүний эсрэг:
+ *    тэр нь БҮРТГЭЛ тул ҮРГЭЛЖ бүтэн дүнг харуулдаг — үлдэгдлийн ертөнц).
+ */
+function CatDrill({ state, expanded, onExpand, onRetry }) {
+  if (!state || state.loading) {
+    return (
+      <div className="pt-[10px] pb-[2px]" aria-busy="true">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="flex items-center gap-[10px] py-[9px] border-t border-[#F2EADC]">
+            <span className="h-[11px] w-[42px] rounded-[4px] bg-[#F2EADC] animate-pulse shrink-0" />
+            <span className="h-[11px] flex-1 rounded-[4px] bg-[#F2EADC] animate-pulse" />
+            <span className="h-[11px] w-[64px] rounded-[4px] bg-[#F2EADC] animate-pulse shrink-0" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (state.error) {
+    return (
+      <div className="pt-[12px] pb-[4px] flex flex-col sm:flex-row sm:items-center gap-[10px]">
+        <span className="text-[13px] text-[#C2544A] flex-1">Гүйлгээг татаж чадсангүй.</span>
+        <button
+          onClick={onRetry}
+          className="h-[32px] px-[14px] rounded-full border border-cream-border bg-[#FFFDF9] text-[13px] font-medium text-[#3A352C] cursor-pointer self-start sm:self-auto"
+        >
+          Дахин оролдох
+        </button>
+      </div>
+    );
+  }
+  const rows = state.rows || [];
+  if (rows.length === 0) {
+    return <div className="pt-[12px] pb-[4px] text-[13px] text-[#A39A8A]">Энэ сард гүйлгээ алга.</div>;
+  }
+  const shown = expanded ? rows : rows.slice(0, PAGE);
+  return (
+    <div className="pt-[8px] pb-[2px]">
+      {shown.map((t) => {
+        const excluded = Number(t.excluded_amount || 0) > 0;
+        // Газрын нэр (merchant_place) нь displayDesc()-д аль хэдийн орсон тул
+        // бүдэг дэд мөрөнд зөвхөн шалтгаан (note) гарна.
+        const sub = t.note || null;
+        return (
+          <div key={t.id} className="flex items-start gap-[10px] py-[9px] border-t border-[#F2EADC]">
+            <span className="text-[13px] text-[#A39A8A] whitespace-nowrap shrink-0 w-[42px] tabular-nums pt-[1px]">
+              {mdLabel(t.txn_date)}
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-[13px] text-[#3A352C] break-words leading-[1.45]">{displayDesc(t)}</div>
+              {sub && <div className="text-[13px] text-[#A39A8A] break-words leading-[1.45]">{sub}</div>}
+              {excluded && (
+                <div className="text-[13px] text-[#1F7A6B] whitespace-nowrap">
+                  ↩ {money(t.excluded_amount)} хасав · бүтэн {money(t.amount)}
+                </div>
+              )}
+            </div>
+            <span className="font-display font-semibold text-[13px] whitespace-nowrap shrink-0 pt-[1px]">
+              {money(netOf(t))}
+            </span>
+          </div>
+        );
+      })}
+      {rows.length > PAGE && !expanded && (
+        <button
+          onClick={onExpand}
+          className="mt-[10px] h-[32px] px-[14px] rounded-full border border-cream-border bg-[#FFFDF9] text-[13px] font-medium text-[#1F7A6B] cursor-pointer"
+        >
+          Бүгдийг харах ({rows.length})
+        </button>
+      )}
+      <div className="mt-[10px] pt-[9px] border-t border-[#F2EADC] flex items-center gap-[10px] text-[13px] text-[#8C8578]">
+        <span className="flex-1">{state.count} гүйлгээ</span>
+        <span className="font-display font-semibold text-[#3A352C] whitespace-nowrap">{money(state.total)}</span>
+      </div>
+    </div>
+  );
+}
 
 export default function Analyze() {
   const [monthly, setMonthly] = useState([]);
@@ -34,6 +132,14 @@ export default function Analyze() {
   const [catLoading, setCatLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [budgetFloor, setBudgetFloor] = useState(undefined); // undefined = ачаалж байна, null = тохируулаагүй
+  // ── Accordion (021) ──────────────────────────────────────────────────────
+  //  openCat: НЭГ л мөр нээлттэй (нэрээр, индексээр БИШ — §13.12).
+  //  drill:   `${month}|${category}` түлхүүртэй lazy кэш; сар солигдоход ЦЭВЭРЛЭГДЭНЭ.
+  //  expanded: «Бүгдийг харах» дарсан хувингууд.
+  const [openCat, setOpenCat] = useState(null);
+  const [drill, setDrill] = useState({});
+  const [expanded, setExpanded] = useState({});
+  const rowRefs = useRef({});
 
   // Хамгаалах доод хэмжээ — BalanceHistory-д (Тохиргоо Календарь дор байрладаг тул энд өөрөө уншина)
   useEffect(() => {
@@ -65,6 +171,39 @@ export default function Analyze() {
       .catch(() => setByCat(null))
       .finally(() => setCatLoading(false));
   }, [selMonth]);
+
+  // Сар солигдвол: нээлттэй accordion ХААГДАНА, кэш ЦЭВЭРЛЭГДЭНЭ (хуучин
+  // сарын мөрүүд шинэ сарын хувин дор харагдах эрсдэлийг таслав).
+  useEffect(() => {
+    setOpenCat(null);
+    setDrill({});
+    setExpanded({});
+  }, [selMonth]);
+
+  const drillKey = (cat) => `${selMonth}|${cat}`;
+
+  function loadDrill(cat) {
+    const key = drillKey(cat);
+    setDrill((d) => ({ ...d, [key]: { loading: true } }));
+    byCategoryTransactions(selMonth, cat)
+      .then((r) => setDrill((d) => ({
+        ...d,
+        [key]: { rows: r.rows || [], total: Number(r.total || 0), count: Number(r.count || 0) },
+      })))
+      .catch(() => setDrill((d) => ({ ...d, [key]: { error: true } })));
+  }
+
+  function toggleCat(cat) {
+    const next = openCat === cat ? null : cat;
+    setOpenCat(next);
+    if (!next) return;
+    // Lazy: ЗӨВХӨН первый удаа (кэшлэгдээгүй, алдаагүй бол) татна
+    if (!drill[drillKey(cat)]) loadDrill(cat);
+    // Дээрх мөр хаагдахад layout хөдөлдөг тул дарсан мөрийг харагдах байрлалд авчирна
+    requestAnimationFrame(() => {
+      rowRefs.current[cat]?.scrollIntoView({ block: 'nearest' });
+    });
+  }
 
   if (loading) return (
     <div className="flex items-center justify-center h-[200px] text-[#A39A8A] text-[14px]">
@@ -193,22 +332,67 @@ export default function Analyze() {
               )}
             </div>
 
-            {/* Legend / category bars (эмодзи + нэр + тогтмол өнгө) */}
+            {/* Legend / category bars — мөр бүр ACCORDION (021): дарахад тэр мөрний
+                ДООР тухайн сарын гүйлгээнүүд газар дээрээ нээгдэнэ. Нэг зэрэг
+                ЗӨВХӨН нэг нээлттэй. Donut/bar-ын стиль ХӨНДӨГДӨӨГҮЙ. */}
             <div className="flex flex-col gap-[15px]">
               {cats.map((row) => {
                 const pct = Math.round((row.total / denom) * 100);
                 const hex = catHex(metaKey(row.category));
+                const isOpen = openCat === row.category;
+                const key = drillKey(row.category);
                 return (
-                  <div key={row.category}>
-                    <div className="flex items-center gap-[9px] mb-[7px]">
-                      <span className="text-[17px]">{catEmoji(metaKey(row.category))}</span>
-                      <span className="font-medium text-[14px] flex-1">{catLabel(metaKey(row.category))}</span>
-                      <span className="text-[13px] text-[#A39A8A]">{row.count}×</span>
-                      <span className="text-[13px] text-[#8C8578] font-medium">{pct}%</span>
-                      <span className="font-display font-semibold text-[14px] min-w-[84px] text-right">{money(row.total)}</span>
-                    </div>
-                    <div className="h-[9px] bg-[#F2EADC] rounded-full overflow-hidden">
-                      <div className="h-full rounded-full" style={{ width: `${pct}%`, background: hex }} />
+                  <div key={row.category} ref={(el) => { rowRefs.current[row.category] = el; }}>
+                    <button
+                      type="button"
+                      onClick={() => toggleCat(row.category)}
+                      aria-expanded={isOpen}
+                      className="w-full text-left bg-transparent border-0 p-0 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-[9px] mb-[7px]">
+                        <span className="text-[17px] shrink-0">{catEmoji(metaKey(row.category))}</span>
+                        {/* 360px дээр нэр нь truncate БИШ — үгийн заагаар мөр
+                            тасарч БҮТНЭЭРЭЭ харагдана (ангиллын нэр нь таних
+                            гол мэдээлэл). Түүнд зай гаргахын тулд утсан дээр
+                            `N×` нуугдана (accordion-ы хөлд «N гүйлгээ» гэж
+                            хэвээр харагдана) ба дүнгийн тогтмол өргөн тавигдахгүй. */}
+                        <span className="font-medium text-[14px] flex-1 min-w-0 break-words">{catLabel(metaKey(row.category))}</span>
+                        <span className="hidden sm:inline text-[13px] text-[#A39A8A] whitespace-nowrap">{row.count}×</span>
+                        <span className="text-[13px] text-[#8C8578] font-medium whitespace-nowrap">{pct}%</span>
+                        <span className="font-display font-semibold text-[14px] min-w-0 sm:min-w-[84px] text-right whitespace-nowrap">{money(row.total)}</span>
+                        <svg
+                          width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"
+                          className="shrink-0 text-[#A39A8A]"
+                          style={{ transform: `rotate(${isOpen ? 180 : 0}deg)`, transition: 'transform 200ms ease' }}
+                        >
+                          <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.4"
+                            strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </div>
+                      <div className="h-[9px] bg-[#F2EADC] rounded-full overflow-hidden">
+                        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: hex }} />
+                      </div>
+                    </button>
+
+                    {/* Өндрийн гөлгөр transition — CSS grid-rows 0fr→1fr
+                        (ШИНЭ dependency БАЙХГҮЙ, JS-ээр өндөр хэмжихгүй). */}
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateRows: isOpen ? '1fr' : '0fr',
+                        transition: 'grid-template-rows 220ms ease',
+                      }}
+                    >
+                      <div style={{ overflow: 'hidden', minHeight: 0 }}>
+                        {isOpen && (
+                          <CatDrill
+                            state={drill[key]}
+                            expanded={!!expanded[key]}
+                            onExpand={() => setExpanded((e) => ({ ...e, [key]: true }))}
+                            onRetry={() => loadDrill(row.category)}
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

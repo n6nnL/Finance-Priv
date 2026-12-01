@@ -746,6 +746,20 @@ export function createDb(dbPath, opts = {}) {
     return rows.reverse().map((r) => ({ month: r.ym, expense: Number(r.expense), income: Number(r.income), count: Number(r.count) }));
   }
 
+  // ── Сарын ангиллын задаргааны ★ ЦОРЫН ГАНЦ тодорхойлолт (021) ──────────────
+  //  getByCategory (нэгтгэл) болон getByCategoryTransactions (drill-down) ХОЁУЛАА
+  //  ЭНЭ хоёр фрагментийг хэрэглэнэ. ⚠️ Тэднийг давхардуулж бичвэл жагсаалтын
+  //  нийлбэр нь мөрөнд харагдах дүнтэй чимээгүй ЗӨРНӨ — яг тэр л үл тэнцэлийг
+  //  арилгахаар фрагментийг ЭНД гаргаж авав (§13.9).
+  //  Хувин: ангилаагүй (category IS NULL) БОЛОН pending_review → 'Ангилаагүй'.
+  //  Шүүлт: зөвхөн ЗАРЛАГА · txn_date-тай · тухайн сар · БҮРЭН хасагдаагүй
+  //  (excluded_from_budget=0) · төсөлд ХОЛБООГҮЙ (project_id IS NULL).
+  const UNCLASSIFIED_BUCKET = 'Ангилаагүй';
+  const CATEGORY_BUCKET_SQL = `CASE WHEN category IS NULL OR status='pending_review'
+                  THEN '${UNCLASSIFIED_BUCKET}' ELSE category END`;
+  const monthFlowWhere = (type) => `user_id=? AND type='${type}' AND txn_date IS NOT NULL
+            AND substr(txn_date,1,7)=? AND excluded_from_budget = 0 AND project_id IS NULL`;
+
   /**
    * Сонгосон сарын ангиллын задаргаа (зөвхөн ЗАРЛАГА; орлогыг pie-д оруулахгүй).
    * Сар нь txn_date-аар тодорхойлогдоно (банкны имэйлийн ӨДРИЙН утга — UB
@@ -757,21 +771,64 @@ export function createDb(dbPath, opts = {}) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month || ''))) return null;
     const m = String(month);
     const byCategory = db.prepare(`
-      SELECT CASE WHEN category IS NULL OR status='pending_review'
-                  THEN 'Ангилаагүй' ELSE category END AS category,
+      SELECT ${CATEGORY_BUCKET_SQL} AS category,
              COUNT(*) AS count, COALESCE(SUM(${NET_AMOUNT}),0) AS total
       FROM transactions
-      WHERE user_id=? AND type='expense' AND txn_date IS NOT NULL
-            AND substr(txn_date,1,7)=? AND excluded_from_budget = 0 AND project_id IS NULL
+      WHERE ${monthFlowWhere('expense')}
       GROUP BY 1 ORDER BY total DESC`).all(userId, m)
       .map((r) => ({ category: r.category, total: Number(r.total), count: Number(r.count) }));
     const exp = db.prepare(`SELECT COALESCE(SUM(${NET_AMOUNT}),0) AS t FROM transactions
-      WHERE user_id=? AND type='expense' AND txn_date IS NOT NULL AND substr(txn_date,1,7)=?
-            AND excluded_from_budget = 0 AND project_id IS NULL`).get(userId, m).t;
+      WHERE ${monthFlowWhere('expense')}`).get(userId, m).t;
     const inc = db.prepare(`SELECT COALESCE(SUM(${NET_AMOUNT}),0) AS t FROM transactions
-      WHERE user_id=? AND type='income' AND txn_date IS NOT NULL AND substr(txn_date,1,7)=?
-            AND excluded_from_budget = 0 AND project_id IS NULL`).get(userId, m).t;
+      WHERE ${monthFlowWhere('income')}`).get(userId, m).t;
     return { month: m, byCategory, totalExpense: Number(exp), totalIncome: Number(inc) };
+  }
+
+  /**
+   * ★ 021 — getByCategory-ийн НЭГ ХУВИНГИЙН мөрүүд (drill-down, READ-ONLY).
+   *  `category` нь getByCategory-ийн буцаасан хувингийн ЯГ ТЭР утга (ангиллын
+   *  НЭР эсвэл 'Ангилаагүй'). ⚠️ Индекс/дарааллаар БИШ, нэрээр (DB-д хадгалагдах
+   *  утга нь нэр — §13.12). Танихгүй нэр → хоосон жагсаалт (таамаглахгүй).
+   *
+   *  ⚠️ ХАМГИЙН ЧУХАЛ ГЭРЭЭ: буцаасан мөрүүдийн ЦЭВЭР дүнгийн (amount −
+   *  excluded_amount) нийлбэр нь getByCategory-ийн тэр хувингийн `total`-той
+   *  ЯГ ТЭНЦЭХ, `rows.length` нь `count`-той ЯГ ТЭНЦЭХ ёстой — иймээс shared
+   *  фрагмент (CATEGORY_BUCKET_SQL + monthFlowWhere) хэрэглэв.
+   *
+   *  Хуудаслалт ЗОРИУД БАЙХГҮЙ: нэг сарын нэг ангилал нь хэдэн арван мөр —
+   *  хуудаславал нийлбэр нь мөрний дүнтэй таарахаа болино (эсвэл хоёр дахь
+   *  нийлбэрийн query шаардана). Хэрэглэгчийн тал эхний 20-г харуулж «Бүгдийг
+   *  харах» товчоор үлдсэнийг нээнэ.
+   *
+   *  Мөрийн `amount` нь БҮТЭН дүн, `excluded_amount` нь хасагдсан хэсэг —
+   *  TransactionTable-тай ижил (хэрэглэгч бодит гүйлгээг бүтнээр хараад
+   *  шинжилгээний цэвэр дүнг нь тусад нь ойлгох ёстой, §14).
+   * @returns {{month, category, rows:Array, total:number, count:number}|null}
+   */
+  function getByCategoryTransactions(userId, month, category) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month || ''))) return null;
+    if (category == null || String(category) === '') return null;
+    const m = String(month);
+    const cat = String(category);
+    const rows = db.prepare(`
+      SELECT id, txn_date, description, merchant_place, note, amount, excluded_amount
+      FROM transactions
+      WHERE ${monthFlowWhere('expense')} AND ${CATEGORY_BUCKET_SQL} = ?
+      ORDER BY txn_date DESC, id DESC`).all(userId, m, cat)
+      .map((r) => ({
+        id: Number(r.id),
+        txn_date: r.txn_date,
+        description: r.description,
+        merchant_place: r.merchant_place,
+        note: r.note,
+        amount: Number(r.amount),
+        excluded_amount: r.excluded_amount == null ? 0 : Number(r.excluded_amount),
+      }));
+    const agg = db.prepare(`
+      SELECT COUNT(*) AS c, COALESCE(SUM(${NET_AMOUNT}),0) AS t
+      FROM transactions
+      WHERE ${monthFlowWhere('expense')} AND ${CATEGORY_BUCKET_SQL} = ?`).get(userId, m, cat);
+    return { month: m, category: cat, rows, total: Number(agg.t), count: Number(agg.c) };
   }
 
   /**
@@ -1848,7 +1905,7 @@ export function createDb(dbPath, opts = {}) {
     insertTransaction, getByMessageId, getById, getCurrentBalance, getBalanceAnchor, getDailyTxnStats,
     getDailyTransactionRows,
     listTransactions, getSummary,
-    getMonthly, getByCategory, getCycleSpend, getPending, updateCategoryById, updateCategoryByPattern, updateTransactionFields,
+    getMonthly, getByCategory, getByCategoryTransactions, getCycleSpend, getPending, updateCategoryById, updateCategoryByPattern, updateTransactionFields,
     autoClassifyStalePending, setTransactionExclusion, setTransactionExcludedAmount, transactionBelongsToUser,
     // өр төлбөрийн дэвтэр (debt_ledger)
     listDebtEntries, getDebtEntry, getDebtBalances, addDebtEntry, updateDebtEntry, deleteDebtEntry,
