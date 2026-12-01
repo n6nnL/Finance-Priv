@@ -90,6 +90,35 @@ async function processEmail(account, parsed, uid) {
     return;
   }
 
+  // 5.1) ЗАГВАРЫН GUARD — и-мэйл нь гүйлгээний БИШ бол бүртгэхгүй.
+  //      `senderMatches()` нь ЗӨВХӨН илгээгчээр шүүдэг тул alert@golomtbank.com-
+  //      ээс ирсэн сурталчилгаа/мэдэгдэл ч parser-т хүрдэг: дотор нь «... дүн»
+  //      гэсэн тоо байвал дүн «олдоод», огноог текстийн эхний огноо-төст
+  //      токеноор авч, хиймэл гүйлгээ болдог (2026-11-27: сугалаат аян →
+  //      +1,000,001₮, txn_date 2026-04-01, Discord-д «орлого» гэж мэдэгдсэн).
+  //      Утга/данс/үлдэгдэл ГУРВУУЛАА хоосон = гүйлгээ биш → `skipped`:
+  //      message_id бүртгэгдэнэ (дахин оролдохгүй) ч API руу push ХИЙХГҮЙ,
+  //      тиймээс dashboard-д мөр үүсэхгүй, Discord мэдэгдэхгүй.
+  //      Сурталчилгаа нь хэвийн зүйл тул ops-д сэрэмжлүүлэг илгээхгүй (log л).
+  if (!tx.templateOk) {
+    logger.warn(
+      { uid, subject, amount: tx.amount, date: tx.date },
+      '🚫 Гүйлгээний загвар биш (утга/данс/үлдэгдэл хоосон) — skipped, push хийхгүй'
+    );
+    insertTransaction({
+      messageId: idKey,
+      userId: account.userId,
+      uid,
+      status: 'skipped',
+      amount: tx.amount,
+      currency: tx.currency,
+      date: tx.date,
+      subject,
+      error: 'Гүйлгээний загвар биш (утга/данс/үлдэгдэл гурвуулаа хоосон) — сурталчилгаа/мэдэгдэл',
+    });
+    return;
+  }
+
   // 6) Ангилах (parser category-г null үлдээдэг тул энд онооно)
   const category = categorize(tx);
 

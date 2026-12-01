@@ -212,3 +212,93 @@ test('Үлдэгдэл талбар байхгүй ч бусад талбар з
     assert.equal(tx.balance, null);
   });
 });
+
+// ============================================================
+//  ЗАГВАРЫН GUARD (templateOk) — 2026-11-30
+//
+//  Шалтгаан: alert@golomtbank.com-ээс ирсэн СУРТАЛЧИЛГААНЫ и-мэйл («сугалаат
+//  аян») нь parser дээр хиймэл «орлого» болж, Discord-д +1,000,001₮ гэж
+//  мэдэгдэж байсан (production: id 1129/1227/1287/1374). parseGolomt одоо
+//  `templateOk` буцаана — index.js түүнийг `skipped` болгож push хийхгүй.
+// ============================================================
+
+// Сугалаат аяны и-мэйлийн бүтцийг хуулбарласан fixture: «дүн» гэсэн тоо,
+// текст дотор огноо-төст токен, гэхдээ утга/данс/үлдэгдэл БАЙХГҮЙ.
+const promoText = [
+  '“ХАДГАЛАМЖТАЙ АЯЛАЛ” сугалаат аян',
+  'Эрхэм харилцагч, 2026-04-01-ээс эхлэн хадгаламж нээсэн харилцагчдын дунд',
+  'сугалаа тохиолдоно.',
+  'Нийт дүн 1,000,001₮ хүртэл шагнал',
+].join('\n');
+
+test('GUARD: сурталчилгааны и-мэйл → templateOk false (дүн/огноо «олдсон» ч)', () => {
+  const tx = parseGolomt({
+    messageId: '<promo-1795753936788@prod-alert-new-app4>',
+    subject: '“ХАДГАЛАМЖТАЙ АЯЛАЛ” сугалаат аян',
+    text: promoText,
+    html: false,
+  });
+  // Parser нь дүн/огноог үнэхээр «олдог» — тиймээс amount-ийн шалгалт хүрэлцэхгүй
+  assert.equal(tx.amount, 1000001);
+  assert.equal(tx.date, '2026-04-01');
+  // ...гэхдээ гурван маркер нь хоосон тул загвар нь гүйлгээний БИШ
+  assert.equal(tx.description, null);
+  assert.equal(tx.accountLast4, null);
+  assert.equal(tx.balance, null);
+  assert.equal(tx.templateOk, false);
+});
+
+test('GUARD: дохио байхгүй бол ОРЛОГО гэж БҮҮ тооц (өгөгдмөл expense)', () => {
+  const tx = parseGolomt({ messageId: '<promo2>', text: promoText, html: false });
+  assert.equal(tx.type, 'expense'); // өмнө нь `else type = 'income'` байсан
+  assert.notEqual(tx.type, 'income');
+});
+
+test('GUARD: 5 жинхэнэ загвар бүгд templateOk true (false positive байхгүй)', () => {
+  // EASYINFO — утга + данс + үлдэгдэл
+  const easy = parseGolomt({ messageId: '<t1>', text: expenseText, html: false });
+  assert.equal(easy.templateOk, true);
+
+  // VERBOSE — олон мөрт
+  const verbose = parseGolomt({
+    messageId: '<t2>',
+    text: [
+      'Таны дансанд орлогын гүйлгээ хийгдлээ.',
+      'Гүйлгээ хийгдсэн огноо',
+      '2022-11-01',
+      'Дансны дугаар',
+      '116*****50',
+      'Гүйлгээний дүн',
+      '210,000.00',
+    ].join('\n'),
+    html: false,
+  });
+  assert.equal(verbose.templateOk, true);
+
+  // CARD — Картын дугаар
+  const card = parseGolomt({
+    messageId: '<t3>',
+    text: ['Картнаас ЗАРЛАГА гарлаа.', 'Картын дугаар:****0930', 'Гүйлгээний дүн: 50,720.00MNT'].join('\n'),
+    html: false,
+  });
+  assert.equal(card.templateOk, true);
+
+  // FIRSTTXN — утга ч, үлдэгдэл ч, label-тай данс ч БАЙХГҮЙ (production id=802).
+  // Зөвхөн маскнаас сүүлийн орон олддог — guard-ыг нэвтэрч ЁСТОЙ.
+  const first = parseGolomt({
+    messageId: '<t4>',
+    text: ['****0047 картын анхны гүйлгээ', 'Гүйлгээний дүн: 5,000.00MNT'].join('\n'),
+    html: false,
+  });
+  assert.equal(first.accountLast4, '0047');
+  assert.equal(first.templateOk, true);
+
+  // OTHER — интернэт банк (Дүн/Огноо/Утга)
+  const other = parseGolomt({
+    messageId: '<t5>',
+    text: ['Дүн: 25,000.00', 'Огноо: 2026-11-20', 'Утга: ШИЛЖҮҮЛЭГ'].join('\n'),
+    html: false,
+  });
+  assert.equal(other.description, 'ШИЛЖҮҮЛЭГ');
+  assert.equal(other.templateOk, true);
+});

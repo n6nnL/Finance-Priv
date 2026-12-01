@@ -158,27 +158,46 @@ export function parseGolomt(parsed) {
     (amountRaw && amountRaw.includes('-')) ||
     /зарлага|данснаас|илгээв/i.test(text); // зарлага/шилжүүлэг гарсан дохио
   const isIncome = /орлог|дансанд|хүлээн авав/i.test(text);
-  // Тэмдэг (-) тэргүүлнэ; үгүй бол keyword
+  // Тэмдэг (-) тэргүүлнэ; үгүй бол keyword.
+  // ⚠️ ЯМАР Ч дохио байхгүй бол 'expense' (эхний утга) ХЭВЭЭР үлдэнэ. Өмнө нь
+  // энд `else type = 'income'` байсан — гүйлгээний БИШ и-мэйлийг (сурталчилгаа)
+  // «орлого» болгож байсан гол шалтгаан (2026-11-27: сугалаат аяны и-мэйл →
+  // +1,000,001₮ «орлого»). Production-ы 305 орлогын мөрөөс ЗӨВХӨН 13 нь энэ
+  // замаар орсон: 12 нь сурталчилгаа, 1 нь картын анхны гүйлгээ (зарлага) —
+  // жинхэнэ орлого ганц ч байхгүй тул энэ өгөгдмөлийг хасахад эрсдэлгүй.
   let type = 'expense';
   if (amountRaw && amountRaw.includes('-')) type = 'expense';
   else if (isIncome && !isExpense) type = 'income';
   else if (isExpense) type = 'expense';
-  else type = 'income';
 
   const amount = amountNum === null ? null : Math.abs(amountNum);
+
+  const descriptionVal = description || null;
+  const accountLast4Val = accountLast4 || null;
+  const balanceVal = parseAmount(balanceRaw);
+
+  // Загварын хүчин төгөлдөр байдал (template guard-ын өгөгдөл; шийдвэрийг
+  // index.js гаргана). Голомтын 5 загварт ДОР ДУНДАЖ нэг нь ҮРГЭЛЖ байдаг:
+  // гүйлгээний утга / данс-картын сүүлийн орон / үлдэгдэл. Гурвуулаа хоосон
+  // бол и-мэйл нь гүйлгээ БИШ, «дүн» нь зүгээр л маркетингийн тоо.
+  // Production-ы 1376 мөрөөс ийм шинжтэй нь 12 — бүгд сурталчилгаа (жинхэнэ
+  // гүйлгээ 0). FIRSTTXN загвар ("****0047 картын анхны гүйлгээ") нь утга ч,
+  // үлдэгдэл ч байхгүй ч маскаас сүүлийн орон олддог тул нэвтэрнэ.
+  const templateOk = descriptionVal !== null || accountLast4Val !== null || balanceVal !== null;
 
   return {
     messageId: parsed.messageId || null,
     amount,
     currency: 'MNT',
     date: date || null,
-    description: description || null,
+    description: descriptionVal,
     type,
     category: null, // categorize.js дараа онооно
-    accountLast4: accountLast4 || null,
+    accountLast4: accountLast4Val,
     accountMasked: accountMasked || null,
     isPos: detectIsPos(description),
-    balance: parseAmount(balanceRaw),
+    balance: balanceVal,
+    templateOk,
     raw: (parsed.text || text || '').slice(0, 500),
   };
 }
