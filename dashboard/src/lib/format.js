@@ -13,6 +13,7 @@
 //    хэрэглэ, шинэ hard-code map БҮҮ үүсгэ.
 import { OLD_TO_NEW, CATEGORY_META } from '../../../config/categories.js';
 import { ubTimeLabel } from '../../../config/txfields.js';
+import { symbolFor, isCurrency, DEFAULT_CURRENCY } from '../../../config/currency.js';
 
 export function catLabel(c) {
   if (c == null) return 'Ангилаагүй';
@@ -73,14 +74,36 @@ export function applyAmountsMasked(v) { _amountsMasked = !!v; }
 export function isAmountsMasked() { return _amountsMasked; }
 
 const nf = new Intl.NumberFormat('mn-MN', { maximumFractionDigits: 2 });
-export function money(n) {
-  if (_amountsMasked) return '*****₮'; // нуусан үед — тоог харуулахгүй
+
+// ★ Валют мэддэг нэгдсэн форматлагч (config/currency.js-ийн тэмдэгтүүдээр).
+//   money(391000)          → '391,000₮'   (валют дутуу бол ҮРГЭЛЖ MNT — хуучин
+//                                          бүх дуудлага ӨӨРЧЛӨГДӨӨГҮЙ)
+//   money(3.99, 'USD')     → '$3.99'
+//   money(1146, 'EUR')     → '€1,146'
+// MNT нь тэмдгээ ХОЙНО (монгол бичлэг), USD/EUR нь ӨМНӨ нь авна.
+// Дүн нуух горимыг (masking) ЗААВАЛ дагана — нуусан үед тоо ГАРАХГҮЙ.
+export function money(n, currency = DEFAULT_CURRENCY) {
+  const cur = isCurrency(currency) ? currency : DEFAULT_CURRENCY;
+  const sym = symbolFor(cur);
+  if (_amountsMasked) return cur === 'MNT' ? `*****${sym}` : `${sym}*****`;
   if (n == null) return '-';
-  return nf.format(Number(n)) + '₮';
+  const num = nf.format(Number(n));
+  return cur === 'MNT' ? num + sym : sym + num;
+}
+
+// Тэмдэг (sign) ХАДГАЛСАН формат: '−€100' / '4,915,000₮'. Сөрөг дүнг
+// Math.abs-аар арилгаад тэмдгийг гээхээс сэргийлнэ (минус нь U+2212 —
+// бүх дэлгэцэнд ижил харагдана). Нуусан үед тэмдэг ч гарахгүй.
+export function moneySigned(n, currency = DEFAULT_CURRENCY) {
+  if (_amountsMasked || n == null) return money(n, currency);
+  const num = Number(n);
+  const neg = Number.isFinite(num) && num < 0;
+  return (neg ? '−' : '') + money(neg ? Math.abs(num) : num, currency);
 }
 
 // EUR дүнгийн тоон хэсгийг форматлана (тэмдэгт '€' дуудах газраа өөрөө
 // залгана — money()-той адил privacy-mask тугийг дагана).
+// ⚠️ ХУУЧИН — шинэ код `money(n, 'EUR')` хэрэглэнэ (тэмдэг нь нэг цэгээс).
 const nfEur = new Intl.NumberFormat('mn-MN', { maximumFractionDigits: 2 });
 export function eurFmt(n) {
   if (_amountsMasked) return '*****';

@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { isoDate } from '../config/txfields.js';
 import { DEFAULT_CATEGORY, subcategoryValid } from '../config/categories.js';
 import { encryptToken, decryptToken, isEncrypted } from '../config/tokenCrypto.js';
+import { normalizeSubscriptions } from '../config/currency.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -46,6 +47,11 @@ export function normalizeMerchant(desc) {
  *  Код дотор хуурамч цалин/төсвийн дүн ХЭЗЭЭ Ч бичигдэхгүй (public repo). Subscription
  *  seed (Netflix/Claude) болон ангиллын нэр нь зөвхөн хэрэглэгчийн засаж болох эхлэл;
  *  бодит дүн нь DB-д, хэрэглэгчийнх.
+ *
+ *  ⚠️ ВАЛЮТ: захиалга бүр ӨӨРИЙН эх валютаараа (`{amount, currency}` — MNT/USD/EUR)
+ *  хадгалагдана. ХУУЧИН `{amountUsd}` хэлбэр нь DB-д ХЭВЭЭР үлдэж болно —
+ *  `getSettings()` нь УНШИХ үед `normalizeSubscriptions()`-ээр хөрвүүлнэ
+ *  (bulk UPDATE ХИЙГДЭХГҮЙ, §3.4-ийн "өгөгдөл ариун" дүрэм).
  */
 export const DEFAULT_SETTINGS = {
   salaryAmount: null, // ЗААВАЛ оруулна — default үгүй
@@ -54,8 +60,8 @@ export const DEFAULT_SETTINGS = {
   usdMnt: 3578,
   eurMnt: 4120,
   subscriptions: [
-    { name: 'Netflix', day: 7, amountUsd: 3.99 },
-    { name: 'Claude', day: 25, amountUsd: 20 },
+    { name: 'Netflix', day: 7, amount: 3.99, currency: 'USD' },
+    { name: 'Claude', day: 25, amount: 20, currency: 'USD' },
   ],
   categoryAllocations: [
     { category: 'Хадгаламж', amountMnt: 0 },
@@ -1029,13 +1035,24 @@ export function createDb(dbPath, opts = {}) {
     VALUES (?, ?, datetime('now'))
     ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`);
 
-  /** Хэрэглэгчийн тохиргоо — хадгалаагүй бол DEFAULT (цалин = null). */
+  /**
+   * Хэрэглэгчийн тохиргоо — хадгалаагүй бол DEFAULT (цалин = null).
+   *
+   * ★ Захиалгын ХУУЧИН хэлбэр (`{name, day, amountUsd}`) нь ЭНД, УНШИХ үед
+   *   шинэ хэлбэр (`{name, day, amount, currency}`) болж хөрвүүлэгдэнэ. DB
+   *   дээр ямар ч бичилт ХИЙГДЭХГҮЙ — хэрэглэгч дараагийн удаа Хадгалах
+   *   дарахад шинэ хэлбэр өөрөө persist болно. Backend-ийн БҮХ уншигч
+   *   (`GET /settings`, `/budget-status` …) үүгээр дамждаг тул хэлбэрийн
+   *   ялгаа дээд давхаргад ХҮРЭХГҮЙ.
+   */
   function getSettings(userId) {
     const row = _getSettings.get(userId);
     let saved = {};
     if (row) { try { saved = JSON.parse(row.data) || {}; } catch { saved = {}; } }
     // DEFAULT дээр хадгалсныг давхарлана (дутуу талбар → default утга).
-    return { ...structuredClone(DEFAULT_SETTINGS), ...saved };
+    const merged = { ...structuredClone(DEFAULT_SETTINGS), ...saved };
+    merged.subscriptions = normalizeSubscriptions(merged.subscriptions);
+    return merged;
   }
 
   /** Upsert (route дотор zod-оор баталгаажуулсан obj). */

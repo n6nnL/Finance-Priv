@@ -8,8 +8,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   paydayFor, getCycle, isWithinCycle, isWeekend, ymd,
-  cycleSubscriptions, subscriptionMarkers, incomeMarker, usdToMnt,
+  cycleSubscriptions, subscriptionMarkers, incomeMarker,
 } from './budget.js';
+import { toMnt } from '../../../config/currency.js';
 
 test('paydayFor: ажлын өдөр бол яг тэр өдөр (2026-06, 15 = Даваа)', () => {
   const d = paydayFor(2026, 5, 15);
@@ -65,9 +66,9 @@ test('isWithinCycle: start багтана (inclusive), end багтахгүй (e
   assert.equal(isWithinCycle('2026-06-25', start, end), true);
 });
 
-test('usdToMnt: ханшаар хөрвүүлнэ (тойм)', () => {
-  assert.equal(usdToMnt(20, 3578), 71560);
-  assert.equal(usdToMnt(3.99, 3578), Math.round(3.99 * 3578));
+test('toMnt: USD→MNT ханшаар хөрвүүлнэ (тойм) — хөрвүүлэлт config/currency.js-д', () => {
+  assert.equal(toMnt(20, 'USD', { usdMnt: 3578 }), 71560);
+  assert.equal(toMnt(3.99, 'USD', { usdMnt: 3578 }), Math.round(3.99 * 3578));
 });
 
 test('incomeMarker: цалин null үед amountMnt null (хуурамч тоо үгүй)', () => {
@@ -81,12 +82,15 @@ test('incomeMarker: цалин null үед amountMnt null (хуурамч тоо
 test('subscriptionMarkers/cycleSubscriptions: тохиргооны subs-аас (hardcode үгүй)', () => {
   const settings = {
     paydayDay: 15, usdMnt: 3578,
-    subscriptions: [{ name: 'Netflix', day: 7, amountUsd: 3.99 }, { name: 'Claude', day: 25, amountUsd: 20 }],
+    subscriptions: [
+      { name: 'Netflix', day: 7, amount: 3.99, currency: 'USD' },
+      { name: 'Claude', day: 25, amount: 20, currency: 'USD' },
+    ],
   };
   const marks = subscriptionMarkers(2026, 5, settings);
   assert.equal(marks.length, 2);
   assert.equal(marks[0].title, 'Netflix');
-  assert.equal(marks[0].amountMnt, usdToMnt(3.99, 3578));
+  assert.equal(marks[0].amountMnt, toMnt(3.99, 'USD', settings));
 
   // Цикл 6/15 → 7/15: Claude (6/25) багтана, Netflix (7/7) багтана, дараагийн Netflix (6/7) багтахгүй
   const cycle = getCycle(2026, 5, 15);
@@ -94,4 +98,75 @@ test('subscriptionMarkers/cycleSubscriptions: тохиргооны subs-аас (
   const titles = subs.map((s) => s.title);
   assert.ok(titles.includes('Claude'));
   assert.ok(subs.every((s) => isWithinCycle(s.date, cycle.start, cycle.end)));
+});
+
+// ── ★ ЯМАР Ч ВАЛЮТЫН захиалга (валютын модель) ───────────────────────────
+
+test('★ MNT захиалга: 1:1 тоологдоно (ханшаас ҮЛ ХАМААРНА)', () => {
+  const settings = { paydayDay: 15, subscriptions: [{ name: 'Түрээс', day: 1, amount: 900000, currency: 'MNT' }] };
+  const [mk] = subscriptionMarkers(2026, 5, settings);
+  assert.equal(mk.currency, 'MNT');
+  assert.equal(mk.amount, 900000, 'эх валютын дүн хэвээр');
+  assert.equal(mk.amountMnt, 900000, 'MNT нь хөрвүүлэгдэхгүй');
+
+  // Ханш ОГТ байхгүй тохиргоонд ч MNT захиалга бүрэн ажиллана
+  const noRates = { paydayDay: 15, subscriptions: settings.subscriptions };
+  assert.equal(subscriptionMarkers(2026, 5, noRates)[0].amountMnt, 900000);
+});
+
+test('★ EUR захиалга: eurMnt-ийг хэрэглэнэ (usdMnt-ийг БИШ)', () => {
+  const settings = {
+    paydayDay: 15, usdMnt: 3578, eurMnt: 4120,
+    subscriptions: [{ name: 'Hetzner', day: 5, amount: 10, currency: 'EUR' }],
+  };
+  const [mk] = subscriptionMarkers(2026, 5, settings);
+  assert.equal(mk.currency, 'EUR');
+  assert.equal(mk.amount, 10);
+  assert.equal(mk.amountMnt, 41200, 'eurMnt-ээр бодогдох ёстой');
+  assert.notEqual(mk.amountMnt, toMnt(10, 'USD', settings));
+});
+
+test('★ ХУУЧИН {amountUsd} захиалга marker болоход USD гэж уншигдана', () => {
+  const settings = { paydayDay: 15, usdMnt: 3578, subscriptions: [{ name: 'Netflix', day: 7, amountUsd: 3.99 }] };
+  const [mk] = subscriptionMarkers(2026, 5, settings);
+  assert.equal(mk.currency, 'USD');
+  assert.equal(mk.amount, 3.99);
+  assert.equal(mk.amountMnt, toMnt(3.99, 'USD', settings));
+});
+
+test('★ Ханш дутуу бол amountMnt нь null — ХУУРАМЧ 0 БИШ (§13.5)', () => {
+  // usdMnt тохируулаагүй тохиргоо: өмнө нь Math.round(x * 0) = 0 гэсэн ХУДАЛ
+  // дүн гардаг байсан (захиалга "үнэгүй" юм шиг харагдана).
+  const settings = { paydayDay: 15, subscriptions: [{ name: 'Claude', day: 25, amount: 20, currency: 'USD' }] };
+  const [mk] = subscriptionMarkers(2026, 5, settings);
+  assert.equal(mk.amountMnt, null);
+  assert.notEqual(mk.amountMnt, 0);
+  assert.equal(mk.amount, 20, 'эх валютын дүн ҮРГЭЛЖ хэвээр (харуулах боломжтой)');
+
+  // 0 ханш ч мөн адил
+  const zero = { paydayDay: 15, usdMnt: 0, subscriptions: settings.subscriptions };
+  assert.equal(subscriptionMarkers(2026, 5, zero)[0].amountMnt, null);
+});
+
+test('cycleSubscriptions: холимог валютын захиалгууд зэрэг ажиллана', () => {
+  const settings = {
+    paydayDay: 15, usdMnt: 3578, eurMnt: 4120,
+    subscriptions: [
+      { name: 'Түрээс', day: 20, amount: 900000, currency: 'MNT' },
+      { name: 'Claude', day: 25, amount: 20, currency: 'USD' },
+      { name: 'Hetzner', day: 22, amount: 10, currency: 'EUR' },
+      { name: 'Netflix', day: 24, amountUsd: 3.99 }, // хуучин хэлбэр
+    ],
+  };
+  const cycle = getCycle(2026, 5, 15); // 6/15 → 7/15
+  const subs = cycleSubscriptions(cycle, settings);
+  const byName = Object.fromEntries(subs.map((s) => [s.title, s]));
+  assert.equal(byName['Түрээс'].amountMnt, 900000);
+  assert.equal(byName['Claude'].amountMnt, 71560);
+  assert.equal(byName['Hetzner'].amountMnt, 41200);
+  assert.equal(byName['Netflix'].currency, 'USD');
+  assert.equal(byName['Netflix'].amountMnt, toMnt(3.99, 'USD', settings));
+  // Нийт нь гараар бодсонтой таарна (хатуу бичсэн дүн БАЙХГҮЙ)
+  const total = subs.reduce((s, r) => s + (r.amountMnt ?? 0), 0);
+  assert.equal(total, 900000 + 71560 + 41200 + toMnt(3.99, 'USD', settings));
 });

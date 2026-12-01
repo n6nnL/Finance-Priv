@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { money } from '../lib/format.js';
 import { api } from '../lib/api.js';
+import {
+  CURRENCIES, CURRENCY_SYMBOL, DEFAULT_CURRENCY, isCurrency, toMnt,
+} from '../../../config/currency.js';
 
 // Тохиргооны форм — цалин/payday/ханш/захиалга/хуваарилалт. Хэрэглэгч засна,
 // "Хадгалах" дээр sanitize хийгээд onSave(settings) дуудна (Calendar PUT хийнэ).
@@ -8,6 +11,13 @@ import { api } from '../lib/api.js';
 
 const inputCls = 'h-[42px] px-[12px] border-[1.5px] border-cream-input rounded-[10px] bg-white font-body text-[14px] text-[#2A2722] outline-none w-full min-w-0';
 const labelCls = 'text-[13px] font-medium text-[#6E665A] mb-[6px] block';
+
+// Захиалгын мөрийн багана: мобайлд 2 багана (Нэр нь бүтэн өргөн), sm+ дээр
+// Нэр · Өдөр · Дүн · Валют · 🗑. Хэвтээ scroll гаргахгүйн тулд багана бүр
+// min-w-0, фикс өргөн нь зөвхөн sm+ дээр.
+const subCols = 'sm:grid-cols-[minmax(0,1fr)_84px_116px_112px_42px]';
+const subHeadCls = 'text-[13px] font-medium text-[#8C8578]';
+const subRowLabelCls = 'sm:hidden text-[13px] font-medium text-[#8C8578] mb-[4px] block';
 
 const intOrNull = (v) => {
   if (v === '' || v == null) return null;
@@ -24,12 +34,15 @@ function sanitize(d) {
     paydayDay: Math.min(Math.max(intOr(d.paydayDay, 15), 1), 28),
     usdMnt: Math.max(1, numOr(d.usdMnt, 3578)),
     eurMnt: Math.max(1, numOr(d.eurMnt, 4120)),
+    // ★ Захиалга нь ӨӨРИЙН эх валютаараа хадгалагдана (MNT/USD/EUR). Танихгүй
+    //   валют хэзээ ч гадагш гарахгүй — default нь MNT (backend ч татгалзана).
     subscriptions: (d.subscriptions || [])
       .filter((s) => String(s.name).trim())
       .map((s) => ({
         name: String(s.name).trim().slice(0, 60),
         day: Math.min(Math.max(intOr(s.day, 1), 1), 28),
-        amountUsd: Math.max(0, numOr(s.amountUsd, 0)),
+        amount: Math.max(0, numOr(s.amount, 0)),
+        currency: isCurrency(s.currency) ? s.currency : DEFAULT_CURRENCY,
       })),
     categoryAllocations: (d.categoryAllocations || [])
       .filter((a) => String(a.category).trim())
@@ -111,7 +124,8 @@ export default function Settings({ settings, onSave, onClose, saving }) {
 
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const setSub = (i, patch) => set({ subscriptions: draft.subscriptions.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
-  const addSub = () => set({ subscriptions: [...(draft.subscriptions || []), { name: '', day: 1, amountUsd: 0 }] });
+  // Шинэ захиалгын мөрний default валют нь ҮРГЭЛЖ MNT (хэрэглэгч солино).
+  const addSub = () => set({ subscriptions: [...(draft.subscriptions || []), { name: '', day: 1, amount: 0, currency: DEFAULT_CURRENCY }] });
   const removeSub = (i) => set({ subscriptions: draft.subscriptions.filter((_, j) => j !== i) });
   const setAlloc = (i, patch) => set({ categoryAllocations: draft.categoryAllocations.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const addAlloc = () => set({ categoryAllocations: [...(draft.categoryAllocations || []), { category: '', amountMnt: 0 }] });
@@ -218,20 +232,61 @@ export default function Settings({ settings, onSave, onClose, saving }) {
           <button onClick={addSub} className="h-[34px] px-[12px] border border-cream-border bg-white rounded-[9px] text-[13px] font-medium text-[#1F7A6B] cursor-pointer whitespace-nowrap shrink-0">+ Нэмэх</button>
         </div>
         {(draft.subscriptions || []).length === 0 && <div className="text-[13px] text-[#A39A8A]">Захиалга алга</div>}
-        {(draft.subscriptions || []).map((s, i) => (
-          <div key={i} className="flex flex-col sm:flex-row gap-[8px] sm:items-center">
-            <input className={`${inputCls} sm:flex-1`} placeholder="Нэр (ж: Netflix)"
-              value={s.name} onChange={(e) => setSub(i, { name: e.target.value })} />
-            <div className="flex gap-[8px]">
-              <input type="number" inputMode="numeric" min={1} max={28} className={`${inputCls} sm:w-[88px]`} placeholder="Өдөр" aria-label="Өдөр"
-                value={s.day} onChange={(e) => setSub(i, { day: e.target.value })} />
-              <input type="number" inputMode="decimal" className={`${inputCls} sm:w-[110px]`} placeholder="USD" aria-label="USD дүн"
-                value={s.amountUsd} onChange={(e) => setSub(i, { amountUsd: e.target.value })} />
-              <button onClick={() => removeSub(i)} aria-label="Устгах"
-                className="h-[42px] w-[42px] shrink-0 border border-cream-border bg-white rounded-[10px] text-[#C2698F] text-[16px] cursor-pointer flex items-center justify-center">🗑</button>
-            </div>
+
+        {/* Баганын шошго — ЗӨВХӨН sm+ (мобайлд мөр бүрийн дотор шошго гарна) */}
+        {(draft.subscriptions || []).length > 0 && (
+          <div className={`hidden sm:grid ${subCols} gap-[8px]`}>
+            <span className={subHeadCls}>Нэр</span>
+            <span className={subHeadCls}>Өдөр</span>
+            <span className={subHeadCls}>Дүн</span>
+            <span className={subHeadCls}>Валют</span>
+            <span />
           </div>
-        ))}
+        )}
+
+        {(draft.subscriptions || []).map((s, i) => {
+          const cur = isCurrency(s.currency) ? s.currency : DEFAULT_CURRENCY;
+          // Эх валютын дүнг тохиргооны ханшаар ₮ болгосон ойролцоо утга.
+          // Ханш дутуу бол null → мөр ОГТ гарахгүй (хуурамч тоо үгүй, §13.5).
+          const approxMnt = cur === 'MNT' ? null : toMnt(numOr(s.amount, NaN), cur, draft);
+          return (
+            <div key={i} className={`grid grid-cols-2 ${subCols} gap-[8px] sm:items-end`}>
+              <div className="col-span-2 sm:col-span-1 min-w-0">
+                <label className={subRowLabelCls}>Нэр</label>
+                <input className={inputCls} placeholder="ж: Netflix" aria-label="Захиалгын нэр"
+                  value={s.name} onChange={(e) => setSub(i, { name: e.target.value })} />
+              </div>
+              <div className="min-w-0">
+                <label className={subRowLabelCls}>Өдөр</label>
+                <input type="number" inputMode="numeric" min={1} max={28} className={inputCls} placeholder="1–28" aria-label="Төлөх өдөр"
+                  value={s.day} onChange={(e) => setSub(i, { day: e.target.value })} />
+              </div>
+              <div className="min-w-0">
+                <label className={subRowLabelCls}>Дүн</label>
+                <input type="number" inputMode="decimal" className={inputCls} placeholder={CURRENCY_SYMBOL[cur]} aria-label="Захиалгын дүн"
+                  value={s.amount ?? ''} onChange={(e) => setSub(i, { amount: e.target.value })} />
+              </div>
+              <div className="min-w-0">
+                <label className={subRowLabelCls}>Валют</label>
+                <select className={inputCls} aria-label="Захиалгын валют"
+                  value={cur} onChange={(e) => setSub(i, { currency: e.target.value })}>
+                  {CURRENCIES.map((c) => (
+                    <option key={c} value={c}>{CURRENCY_SYMBOL[c]} {c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-end justify-end sm:justify-start">
+                <button onClick={() => removeSub(i)} aria-label="Устгах"
+                  className="h-[42px] w-[42px] shrink-0 border border-cream-border bg-white rounded-[10px] text-[#C2698F] text-[16px] cursor-pointer flex items-center justify-center">🗑</button>
+              </div>
+              {approxMnt != null && (
+                <div className="col-span-2 sm:col-span-5 text-[13px] text-[#A39A8A] whitespace-nowrap">
+                  ≈ {money(approxMnt)} (тохиргооны ханшаар)
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {/* Ангиллын хуваарилалт */}

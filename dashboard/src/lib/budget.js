@@ -6,7 +6,14 @@
 //  ⚠️ САНХҮҮГИЙН УТГА ЭНД ХАТУУ БИЧИГДЭХГҮЙ. Цалин/ханш/захиалга/хуваарилалт
 //  бүгд хэрэглэгчийн сервер дэх тохиргооноос (`settings`) дамжина. Доорх функцууд
 //  settings-г параметрээр авна.
+//
+//  ⚠️ ВАЛЮТ: захиалга бүр ӨӨРИЙН эх валютаараа (`{amount, currency}`) ирнэ.
+//  MNT рүү хөрвүүлэлт ЗӨВХӨН `config/currency.js`-ийн `toMnt()`-ээр — энд
+//  үржүүлэл хатуу бичигдэхгүй (§13.9). Ханш дутуу бол `amountMnt` нь `null`
+//  (ХУУРАМЧ 0 БИШ — §13.5), дуудагч тал «≈ ₮» мөрийг огт харуулахгүй.
 // ============================================================
+
+import { toMnt, normalizeSubscriptions, DEFAULT_CURRENCY } from '../../../config/currency.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -24,11 +31,6 @@ export function parseYmd(s) {
 export function isWeekend(d) {
   const g = d.getDay();
   return g === 0 || g === 6;
-}
-
-/** USD → MNT (өгөгдсөн ханшаар). */
-export function usdToMnt(usd, rate) {
-  return Math.round((Number(usd) || 0) * (Number(rate) || 0));
 }
 
 /**
@@ -80,20 +82,29 @@ export function incomeMarker(year, monthIndex, settings) {
   };
 }
 
-/** Захиалгыг (settings.subscriptions) тухайн оны/сарын marker болгох (шар). */
-function subToMarker(sub, year, monthIndex, usdMnt) {
+/**
+ * Захиалгыг (settings.subscriptions) тухайн оны/сарын marker болгох (шар).
+ * `rates` нь тохиргооны ханш ({usdMnt, eurMnt}) — төлөвлөлт нь ҮРГЭЛЖ
+ * тохиргооны ханшаар бодогддог (live FX нь зөвхөн дэлгэцийн лавлагаа).
+ * Marker нь ЭХ валютын дүнг (`amount`/`currency`) БА хөрвүүлсэн `amountMnt`-ийг
+ * хоёуланг авч явна; ханш дутуу бол `amountMnt = null`.
+ */
+function subToMarker(sub, year, monthIndex, rates) {
   const day = Math.min(Math.max(Math.trunc(Number(sub.day) || 1), 1), 28);
   const d = new Date(year, monthIndex, day);
+  const currency = sub.currency || DEFAULT_CURRENCY;
   return {
     id: `sub-${sub.name}-${ymd(d)}`, type: 'subscription', title: sub.name, date: ymd(d),
-    amountUsd: sub.amountUsd, amountMnt: usdToMnt(sub.amountUsd, usdMnt), recurring: true,
+    amount: sub.amount, currency,
+    amountMnt: toMnt(sub.amount, currency, rates),
+    recurring: true,
   };
 }
 
 /** Тухайн сарын захиалгын marker-ууд (шар). */
 export function subscriptionMarkers(year, monthIndex, settings) {
-  const subs = settings?.subscriptions || [];
-  return subs.map((s) => subToMarker(s, year, monthIndex, settings?.usdMnt));
+  const subs = normalizeSubscriptions(settings?.subscriptions);
+  return subs.map((s) => subToMarker(s, year, monthIndex, settings));
 }
 
 /**
@@ -101,8 +112,7 @@ export function subscriptionMarkers(year, monthIndex, settings) {
  * Цикл нь 2 хуанлийн сард тэлдэг тул start/end-ийн сарууд дээр scan хийнэ.
  */
 export function cycleSubscriptions({ start, end }, settings) {
-  const subs = settings?.subscriptions || [];
-  const usdMnt = settings?.usdMnt;
+  const subs = normalizeSubscriptions(settings?.subscriptions);
   const months = [
     { y: start.getFullYear(), m: start.getMonth() },
     { y: end.getFullYear(), m: end.getMonth() },
@@ -110,7 +120,7 @@ export function cycleSubscriptions({ start, end }, settings) {
   const out = [];
   for (const s of subs) {
     for (const { y, m } of months) {
-      const mk = subToMarker(s, y, m, usdMnt);
+      const mk = subToMarker(s, y, m, settings);
       if (isWithinCycle(mk.date, start, end)) out.push(mk);
     }
   }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
-import { money, eurFmt } from '../lib/format.js';
+import { money } from '../lib/format.js';
 import {
   groupByCounterparty, totalsByCurrency, eurToMntDisplay, balancePhrase,
   effectiveShare, remainingExcludable, isRepayment, outstandingOf,
@@ -28,9 +28,13 @@ const todayYmd = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-/** Дүнг валютын дагуу форматлах (MNT → money(), EUR → "12.50 €"). */
+/**
+ * Дүнг валютын дагуу форматлах. ⚠️ Валютын ТЭМДЭГ нь нэг эх сурвалжаас
+ * (`config/currency.js` → `money(n, currency)`) — энд inline '€'/'$' бичигдэхгүй.
+ * MNT → '30,000₮', EUR → '€12.50'.
+ */
 function amountText(amount, currency) {
-  return currency === 'EUR' ? `${eurFmt(amount)} €` : money(amount);
+  return money(amount, currency);
 }
 
 export default function DebtLedger() {
@@ -216,7 +220,7 @@ function SummaryTile({ label, mnt, eur, eurMnt, hex }) {
       <div className="font-display font-semibold text-[16px] whitespace-nowrap" style={{ color: hex }}>{money(mnt)}</div>
       {eur > 0 && (
         <div className="text-[13px] mt-[2px] whitespace-nowrap" style={{ color: hex }}>
-          {eurFmt(eur)} €{approx != null && <span className="text-[#A39A8A]"> ≈ {money(approx)}</span>}
+          {money(eur, 'EUR')}{approx != null && <span className="text-[#A39A8A]"> ≈ {money(approx)}</span>}
         </div>
       )}
     </div>

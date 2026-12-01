@@ -51,9 +51,20 @@ export default function Planner({ cycle, settings, personalEvents, onAllocChange
     );
   }
 
-  // Циклийн цонхонд багтах авто мөрүүд (захиалга + хувийн event)
+  // Циклийн цонхонд багтах авто мөрүүд (захиалга + хувийн event).
+  // ★ Захиалга нь ЭХ валютаараа харагдана (`money(amount, currency)`); MNT биш
+  //   бол «≈ X₮» нэмэгдэнэ. Хуваарилалтын арифметик нь ₮-ээр явдаг тул
+  //   `amount` нь хөрвүүлсэн ₮ дүн; ханш дутуу бол 0 гэж БОДОХГҮЙ — мөр
+  //   хуваарилалтад тоологдохгүй ба «≈» мөр ч гарахгүй (§13.5).
   const autoSubs = cycleSubscriptions(cycle, settings).map((s) => ({
-    key: s.id, name: s.title, sub: `$${s.amountUsd}`, amount: s.amountMnt, hex: TYPE_HEX.subscription,
+    key: s.id,
+    name: s.title,
+    // MNT захиалгад баруун талын ₮ дүн нь аль хэдийн эх валют тул давхарлахгүй.
+    sub: s.currency === 'MNT' ? '' : money(s.amount, s.currency),
+    amount: s.amountMnt ?? 0,
+    approx: s.currency !== 'MNT' && s.amountMnt != null,
+    rateMissing: s.amountMnt == null,
+    hex: TYPE_HEX.subscription,
   }));
   const autoEvents = personalEvents
     .filter((e) => isWithinCycle(e.date, cycle.start, cycle.end) && (e.amountMnt || 0) > 0)
@@ -97,8 +108,13 @@ export default function Planner({ cycle, settings, personalEvents, onAllocChange
                 </span>
                 <span className="text-[13px] font-semibold text-[#A87C36] bg-[#FBEFD6] px-[7px] py-[2px] rounded-full whitespace-nowrap shrink-0">авто</span>
                 <span className="text-[13px] text-[#8C8578] whitespace-nowrap shrink-0">{pctOf(r.amount)}%</span>
-                <span className="font-display font-semibold text-[14px] whitespace-nowrap shrink-0 min-w-[84px] text-right">{money(r.amount)}</span>
+                <span className="font-display font-semibold text-[14px] whitespace-nowrap shrink-0 min-w-[84px] text-right">
+                  {r.approx ? `≈ ${money(r.amount)}` : r.rateMissing ? '—' : money(r.amount)}
+                </span>
               </div>
+              {r.rateMissing && (
+                <div className="text-[13px] text-[#A39A8A]">Ханш тохируулаагүй — хуваарилалтад ороогүй</div>
+              )}
               <Bar pct={pctOf(r.amount)} hex={r.hex} />
             </div>
           ))}

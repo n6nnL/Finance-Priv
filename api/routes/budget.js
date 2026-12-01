@@ -17,12 +17,43 @@ import { z } from 'zod';
 import { DEFAULT_SETTINGS } from '../db.js';
 import { currentCycle } from '../budgetCycle.js';
 import { logger } from '../logger.js';
+import { CURRENCIES, normalizeSubscription } from '../../config/currency.js';
 
+// ★ Захиалга — ЯМАР Ч валютаар (MNT/USD/EUR). Хоёр хэлбэрийг хоёуланг
+//   хүлээж авна, хадгалахдаа ҮРГЭЛЖ ШИНЭ хэлбэрт хөрвүүлнэ:
+//     ШИНЭ:  { name, day, amount, currency }   (currency дутуу бол MNT)
+//     ХУУЧИН:{ name, day, amountUsd }          (→ { amount, currency:'USD' })
+//   `.strict()` ХЭВЭЭР — танихгүй талбар ч, танихгүй ВАЛЮТ ч ТАТГАЛЗАГДАНА.
 const SubscriptionSchema = z.object({
   name: z.string().min(1, 'нэр шаардлагатай').max(60),
   day: z.number().int().min(1).max(28),
-  amountUsd: z.number().nonnegative().finite(),
-});
+  amount: z.number().nonnegative('amount >= 0').finite().optional(),
+  currency: z.enum(CURRENCIES, {
+    errorMap: () => ({ message: `currency нь ${CURRENCIES.join(' / ')} байх ёстой` }),
+  }).optional(),
+  amountUsd: z.number().nonnegative().finite().optional(), // хуучин хэлбэр
+}).strict()
+  .superRefine((v, ctx) => {
+    const hasNew = v.amount !== undefined;
+    const hasLegacy = v.amountUsd !== undefined;
+    if (hasNew === hasLegacy) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['amount'],
+        message: hasNew
+          ? 'amount ба amountUsd-ийг ЗЭРЭГ илгээхгүй'
+          : 'amount шаардлагатай (эсвэл хуучин amountUsd)',
+      });
+    }
+    if (hasLegacy && v.currency !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['currency'],
+        message: 'хуучин amountUsd нь ҮРГЭЛЖ USD — currency хамт илгээхгүй',
+      });
+    }
+  })
+  .transform(normalizeSubscription);
 
 const AllocationSchema = z.object({
   category: z.string().min(1, 'ангиллын нэр шаардлагатай').max(60),

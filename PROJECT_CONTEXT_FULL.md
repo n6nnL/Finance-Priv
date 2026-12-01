@@ -61,7 +61,7 @@ D:\Claude\
 ├── dashboard/    frontend  — Vite/React/Tailwind (24 файл, ~3,100 мөр)
 ├── discord/      bot       — owner-only (6 файл, ~520 мөр)
 ├── telegram/     bot       — multi-tenant (9 файл, ~760 мөр)
-├── config/       ДУНДЫН    — categories, transactionActions, tokenCrypto, txfields, loadEnv
+├── config/       ДУНДЫН    — categories, currency, transactionActions, tokenCrypto, txfields, loadEnv
 ├── scripts/      нэг удаагийн/ops скрипт + verify скрипт
 ├── test/         listener-ийн parser/categorize тест
 ├── deploy/       runbook, nginx conf, duckdns скрипт жишээ
@@ -74,6 +74,7 @@ D:\Claude\
 |---|---|
 | `categories.js` | **★ Single source:** **12** ангиллын нэр, **ТОГТМОЛ id** + emoji + hex metadata (`CATEGORY_META`), keyword дүрэм, `matchByKeywords()`, `OLD_TO_NEW` mapping. **+ ДЭД АНГИЛАЛ (018):** `SUBCATEGORIES` (эцгийн id → эрэмбэлэгдсэн `{id,label}` жагсаалт) + `subcategoriesFor(categoryId)` / `subcategoriesForCategory(нэр\|id)` / **`subcategoryValid(category, subLabel)`** (★ ганц предикат, **FAIL-CLOSED**) / `subcategoryLabel(catId, subId)`. Дэд ангилалгүй ангилал → **хоосон массив** (хэвийн төлөв). Модуль ачаалахад таксономийн бүтэц шалгагдаж, эвдэрсэн бол throw. **+ ТОГТМОЛ ID (019):** `CATEGORY_META[c].id` (`dining`/`grocery`/`transport`/`income`/`transfer`/`subs`/`edu`/`leisure`/`apparel`/`other`) + `byId(id)` / `idFor(category)` (Map-аар, **массив руу ХЭЗЭЭ Ч индекслэхгүй**) + `listCategoriesWithIdFor(type)` (bot-д — `{category, id}` хос). Модуль ачаалахад id дутуу/давхардсан бол шууд throw. **+ ХАМААРАЛ (applicability):** `CATEGORY_APPLICABILITY` (ангилал → `['income']`/`['expense']`/хоёул), `isCategoryAllowedFor(category, type)` (★ ганц предикат, fail-open), `categoriesFor(type)`. Backend, listener, frontend ГУРВУУЛАА эндээс импортолно |
 | `transactionActions.js` | **★ Single source (үйлдлийн капабилити):** гүйлгээн дээр ЯМАР үйлдэл боломжтой, ЯМАР талбар асуухыг тодорхойлно. `availableActions(txn)`, `detailFieldFor(txn)` (POS→`merchantPlace`/"Газрын нэр", бусад→`note`/"Шалтгаан"), `isPosTxn`, `isPendingTxn`, `findAction`, `APPLY_TO_ALL_CONFIRM` (баталгаажуулалтын ижил текст). Discord/Telegram/Dashboard ГУРВУУЛАА эндээс уншина — өнгө/байрлал/API дуудлага энд ОРОХГҮЙ |
+| `currency.js` | **★ Single source (валютын модель, 022):** `CURRENCIES` (**MNT / USD / EUR**) + `CURRENCY_SYMBOL` (₮ / $ / €) + `DEFAULT_CURRENCY` (**MNT**), `isCurrency()` (fail-closed), `symbolFor()`, `rateFor(currency, rates)`, **`toMnt(amount, currency, rates)`** / **`fromMnt(mnt, currency, rates)`**, `normalizeSubscription()` / `normalizeSubscriptions()`. Дүн бүр ӨӨРИЙН эх валютаараа хадгалагдана — хөрвүүлэлт ЗӨВХӨН харуулах/тооцоолох агшинд. MNT нь дүнг **ХӨНДӨХГҮЙ** (ханш шаардахгүй); USD/EUR нь `rates.usdMnt`/`rates.eurMnt`-ээр үржинэ (₮ бүхэл болж бөөрөнхийлнө), `fromMnt` нь хуваана (бөөрөнхийлөхгүй). ⚠️ **Ханш дутуу/0/буруу эсвэл валют танихгүй → `null`, ХЭЗЭЭ Ч таамаглахгүй** (§13.5) — өмнө `usdToMnt(x, undefined)` нь `Math.round(x*0) = 0` гэсэн ХУДАЛ дүн гаргадаг байсан. `normalizeSubscription` нь ХУУЧИН `{name,day,amountUsd}` → ШИНЭ `{name,day,amount,currency}` (идемпотент). Backend, dashboard хоёул эндээс импортолно; `amount * rate` гэх мэт хатуу бичсэн үржүүлэл өөр ХААНА Ч байхгүй |
 | `tokenCrypto.js` | AES-256-GCM `encryptToken/decryptToken/isEncrypted`. Формат `enc:v1:<iv>:<tag>:<ct>`. `TOKEN_ENC_KEY` (64 hex) |
 | `txfields.js` | `detectIsPos(desc)` (BOM дүрэм), `isoDate(s, {anchored})`, **`isoInstant(v)`** (имэйлийн `Date:` → ISO UTC, буруу/байхгүй бол `null`), **`ubTimeLabel(iso)`** (ISO UTC → УБ `HH:mm`, Intl `Asia/Ulaanbaatar` + ICU-гүй үед UTC+8 fallback) — parser, API, Discord, dashboard бүгд ашиглана |
 | `loadEnv.js` | Пакетгүй `.env` уншигч. Систем/pm2 env давамгайлна |
@@ -137,20 +138,20 @@ D:\Claude\
 | `Analyze.jsx` | Сараар орлого/зарлага (1/3/12 сар), ангиллын задаргаа, `BalanceHistory`-г агуулна. **021 — «Мөнгө юунд урссан» картын ангиллын мөр бүр ACCORDION (READ-ONLY):** мөр дээр дарахад ЯГ ТЭР МӨРНИЙ ДООР тухайн сар+ангиллын гүйлгээнүүд газар дээрээ нээгдэнэ (`GET /analytics/by-category/transactions`, `lib/analytics.js`-ээр). Нэг зэрэг ЗӨВХӨН НЭГ нээлттэй; сарын dropdown солигдвол хаагдаж кэш ЦЭВЭРЛЭГДЭНЭ. Lazy — мөр **первый** удаа нээгдэхэд л татна, `month+category` түлхүүрээр кэшлэнэ. Мөрийн толгой нь `<button aria-expanded>`, эргэдэг chevron-той; өндрийн transition нь CSS `grid-template-rows: 0fr→1fr` (шинэ dependency БАЙХГҮЙ). 3 төлөв: skeleton / хоосон / алдаа («Дахин оролдох» товчтой). >20 мөр бол эхний 20 + «Бүгдийг харах (N)». ⚠️ Гүйлгээний дүн нь **ЦЭВЭР** (`amount − excluded_amount`) — `TransactionTable`-ийн ЭСРЭГ (тэр нь бүртгэл тул бүтэн дүн): энд жагсаалтын нийлбэр нь bar-д харагдах дүнтэй **ТААРАХ** ёстой, хасалттай мөрд `↩ X хасав · бүтэн Y` бүдэг мөр нэмэгдэнэ. Хөлд `N гүйлгээ · нийт дүн`. Donut/bar-ын стиль ХӨНДӨГДӨӨГҮЙ; 360px дээр `N×` нуугдаж ангиллын нэр үгийн заагаар мөр тасарна |
 | `BalanceHistory.jsx` | Өдөр тутмын **үлдэгдлийн график** (7х/30х/3с/6с/1ж preset эсвэл custom муж), цэг дээр даран тухайн өдрийн гүйлгээний задаргаа |
 | `DebtLedger.jsx` | **Өр төлбөрийн дэвтэр** — `Analyze.jsx`-ийн дотор (Календарь БИШ). Хоёр харагдац: «Үлдэгдэл» (хүн × валют бүрийн цэвэр өр — "Болд танд 30,000₮ өртэй") ба «Түүх» (бүх зээл/зээлүүлэлт/хаалт). Нэмэх форм (хэн/чиглэл/дүн/валют/огноо/тэмдэглэл + **холбох гүйлгээ сонгогч** + **«Энэ гүйлгээнээс тухайн хүний хэсэг»** талбар — 016, гүйлгээ сонгосон үед л гарна: default = бичлэгийн дүн, дээд хязгаар = гүйлгээний хасагдаагүй үлдэгдэл, «Ангилалд үлдэх таны зарлага» шууд харагдана, хэтэрвэл/валют зөрвөл Хадгалах товч түгждэг), хаах/нээх/устгах. Түүхийн мөрөнд `🔗 #id · 30,000₮ хасав`. EUR-ийг эх валютаар харуулж, ханш байвал `≈ ₮` нэмнэ. **Бүх арифметик `lib/debt.js`-д** |
-| `Calendar.jsx` | Сарын хуанли: цалингийн өдөр, захиалга, хувийн event. `Planner`, `Settings`, `BudgetTracker`, `ManualSavings`-г агуулна |
-| `Planner.jsx` | Циклийн төлөвлөгөө (цалин → захиалга → хуваарилалт → үлдэх) |
-| `BudgetTracker.jsx` | **Бодит зарцуулалт vs %-хуваарилалт** real-time. Bar ≥85% шар, >100% улаан. Debounced PUT |
-| `ManualSavings.jsx` | Гар бүртгэлийн хөрөнгө (бэлэн мөнгө/EUR). **EUR-ийг эх валютаараа хадгална**, дэлгэц дээр амьд ханшаар хөрвүүлнэ |
-| `Settings.jsx` | Цалин, payday, ханш, захиалга, хуваарилалт + **Gmail / Calendar / Telegram холболтын 3 тусдаа хэсэг** |
+| `Calendar.jsx` | Сарын хуанли: цалингийн өдөр, захиалга, хувийн event. `Planner`, `Settings`, `BudgetTracker`, `ManualSavings`-г агуулна. **022:** тэмдэглэгээний дүн нь ЭХ валютаар (`$3.99` / `€10` / `900,000₮`), MNT биш бол `· ≈ 14,276₮` нэмэгдэнэ (ханш дутуу бол ойролцоо утга ОГТ гарахгүй). `ManualSavings`-д `settings`-ээ дамжуулна (зөвхөн `eurMnt` fallback-д) |
+| `Planner.jsx` | Циклийн төлөвлөгөө (цалин → захиалга → хуваарилалт → үлдэх). **022:** захиалгын мөр нэрийн хажууд ЭХ валютын дүнг (`Hetzner €10`), баруун талд `≈ 41,200₮` харуулна; **ханш тохируулаагүй бол `—` + «Ханш тохируулаагүй — хуваарилалтад ороогүй»** (өмнө нь чимээгүй `0₮` болж захиалга «үнэгүй» мэт харагддаг байсан). MNT захиалгад давхардал үүсгэхгүй (зөвхөн баруун талын ₮ дүн) |
+| `BudgetTracker.jsx` | **Бодит зарцуулалт vs %-хуваарилалт** real-time. Bar ≥85% шар, >100% улаан. Debounced PUT. ⚠️ Валютын загварт **ХӨНДӨГДӨӨГҮЙ** — бодит гүйлгээ ба %-хуваарилалт ҮРГЭЛЖ ₮-ээр явдаг, захиалга энд ОРДОГГҮЙ |
+| `ManualSavings.jsx` | Гар бүртгэлийн хөрөнгө (бэлэн мөнгө/EUR). **EUR-ийг эх валютаараа хадгална**, дэлгэц дээр амьд ханшаар хөрвүүлнэ. **022:** hero карт нийт дүнг **ХОЁР хэлбэрээр** — ₮ нь үндсэн тоо, ЯГ ТЭР дүн €-гээр хажууд нь (`fromMnt`). Ханшийн дараалал: `/api/fx-rates`-ийн **амьд** → (унавал) **тохиргооны `eurMnt`** → аль нь ч байхгүй бол хөрвүүлэлт ОГТ ХИЙХГҮЙ; аль ханш хэрэглэснийг доор жижиг мөрөөр бичнэ («Өнөөдрийн ханшаар …» / «Сүүлд татсан …» / «Тохиргооны ханшаар … (амьд ханш татагдсангүй)»). **Backend ХЭЗЭЭ Ч хөрвүүлдэггүй** (`balance` нь `{mnt, eur}` тусдаа). ★ **Bug fix:** хуучин «үүнээс €100» мөр нь `Math.abs`-аар ТЭМДГИЙГ гээж, цэвэр EUR үлдэгдэл СӨРӨГ байхад эерэг мэт харуулдаг байв → тэмдэг хадгалсан задаргаа `Төгрөгөөр: 4,915,000₮ · Еврогоор: −€100` (`moneySigned`) |
+| `Settings.jsx` | Цалин, payday, ханш, захиалга, хуваарилалт + **Gmail / Calendar / Telegram холболтын 3 тусдаа хэсэг**. **022:** захиалгын мөр бүрт **валютын select** (₮ MNT / $ USD / € EUR), шинэ мөрний default **MNT**; багана тус бүр шошготой (sm+ дээр нэг толгой мөр, мобайлд мөр бүрийн дотор); MNT биш мөрд `≈ X₮ (тохиргооны ханшаар)` бүдэг мөр. 360px дээр 2 багана болж цэвэр stack болно |
 | `Insights.jsx` | "Удахгүй" placeholder (ухаалаг төсөв, урсгалын таамаг, хэмнэх зөвлөгөө) |
 
 | lib | Юу хийдэг |
 |---|---|
 | `api.js` | JWT client. Бүх дуудалт relative `/api/...`. 401 → refresh-ээр нэг удаа автомат дахин оролдоно. `consumeAuthFragment()` (Google callback-ийн `#token`). `patchCategory` / `updateFields` (тэмдэглэл+газрын нэр) / `updateNote` (back-compat) |
 | `analytics.js` | **021** — Шинжилгээний **lazy drill-down** дуудалт: `byCategoryTransactions(month, category)`. READ-ONLY (POST/PATCH ОГТ байхгүй). ⚠️ `api.js`-ийн `req()` экспортлогдоогүй тул энд нимгэн authed `fetch`; **refresh-ийн логикийг ХУУЛААГҮЙ** — 401 гарвал `api.byCategory()`-г дайруулж refresh-ийг ТҮҮГЭЭР хийлгээд НЭГ л удаа дахин оролдоно (§13.9) |
-| `budget.js` | Огноо/циклийн **цэвэр логик** (React-гүй, тестлэгдсэн). Санхүүгийн дүн ХАТУУ БИЧИГДЭХГҮЙ — settings-ээс дамжина |
-| `debt.js` | Өрийн **цэвэр логик** (React-гүй, тестлэгдсэн): `netBalances()` (хүн × валют — ⚠️ MNT ба EUR ХЭЗЭЭ Ч хооронд цэвэрших ЁСГҮЙ), `groupByCounterparty`, `totalsByCurrency`, `eurToMntDisplay` (ханшгүй бол **null**, хуурамч тоо гаргахгүй), `balancePhrase` (монгол өгүүлбэрийн бүтэц). **016:** `effectiveShare(entry)` (`exclusionShare ?? amount`), `remainingExcludable(txn)` (`amount − excluded_amount`, сөрөг болохгүй), `exclusionMarker(txn)` (`null` / `{full, excluded, net}`) |
-| `format.js` | `money()`, `catLabel/catEmoji/catHex`, `displayDesc()`, **дүнг нуух горим** (`applyAmountsMasked`, localStorage), **017:** `txnTimeLabel(row)` / `txnTimeTitle(row)` (`email_received_at` → УБ `HH:mm`; NULL бол `null`/`undefined` → tooltip огт нэмэгдэхгүй) |
+| `budget.js` | Огноо/циклийн **цэвэр логик** (React-гүй, тестлэгдсэн). Санхүүгийн дүн ХАТУУ БИЧИГДЭХГҮЙ — settings-ээс дамжина. **022:** `usdToMnt()` УСТСАН (давхардсан хөрвүүлэлт) → `config/currency.js`-ийн `toMnt()`. Захиалгын marker нь `{amount, currency, amountMnt}` гурвууланг авч явна; `subscriptionMarkers`/`cycleSubscriptions` нь `normalizeSubscriptions()`-ээр хуучин хэлбэрийг ч уншина |
+| `debt.js` | Өрийн **цэвэр логик** (React-гүй, тестлэгдсэн; **022:** `eurToMntDisplay` нь одоо `toMnt(amount,'EUR',{eurMnt})`-ийн нимгэн wrapper — гэрээ нь ӨӨРЧЛӨГДӨӨГҮЙ): `netBalances()` (хүн × валют — ⚠️ MNT ба EUR ХЭЗЭЭ Ч хооронд цэвэрших ЁСГҮЙ), `groupByCounterparty`, `totalsByCurrency`, `eurToMntDisplay` (ханшгүй бол **null**, хуурамч тоо гаргахгүй), `balancePhrase` (монгол өгүүлбэрийн бүтэц). **016:** `effectiveShare(entry)` (`exclusionShare ?? amount`), `remainingExcludable(txn)` (`amount − excluded_amount`, сөрөг болохгүй), `exclusionMarker(txn)` (`null` / `{full, excluded, net}`) |
+| `format.js` | `money()`, `catLabel/catEmoji/catHex`, `displayDesc()`, **дүнг нуух горим** (`applyAmountsMasked`, localStorage), **017:** `txnTimeLabel(row)` / `txnTimeTitle(row)` (`email_received_at` → УБ `HH:mm`; NULL бол `null`/`undefined` → tooltip огт нэмэгдэхгүй). **022: `money(n, currency)` нь ВАЛЮТ МЭДДЭГ** — хоёр дахь аргумент дутуу бол ҮРГЭЛЖ MNT (хуучин бүх дуудлага ӨӨРЧЛӨГДӨӨГҮЙ); `money(3.99,'USD')` → `$3.99`, `money(1146,'EUR')` → `€1,146` (MNT нь тэмдгээ ХОЙНО, бусад нь ӨМНӨ). `moneySigned(n, cur)` нь тэмдгийг ХАДГАЛНА (`−€100`). Тэмдэг нь `config/currency.js`-ээс — компонент дотор inline `$`/`€` бичихийг ХОРИГЛОНО. Нуух горим хоёуланд нь үйлчилнэ (`*****₮` / `€*****`, тэмдэг ч гарахгүй). `eurFmt()` нь ХУУЧИН (зөвхөн `Insights.jsx` ашиглана) |
 
 ### 3.5 `scripts/` — нэг удаагийн ба ops
 
@@ -302,8 +303,21 @@ D:\Claude\
 `GET/POST /events` · `DELETE /events/:id`
 
 `settings` бүтэц (zod `.strict()`): `salaryAmount` (null боломжтой), `budgetFloor`,
-`paydayDay` (1–28), `usdMnt`, `eurMnt`, `subscriptions[]` `{name, day, amountUsd}`,
-`categoryAllocations[]` `{category, amountMnt}`.
+`paydayDay` (1–28), `usdMnt`, `eurMnt`, **`subscriptions[]` `{name, day, amount, currency}`**
+(022 — өмнө нь `{name, day, amountUsd}`), `categoryAllocations[]` `{category, amountMnt}`.
+
+★ **ЗАХИАЛГЫН ВАЛЮТ (022) — ХОЙШХИ НИЙЦТЭЙ БАЙДАЛ, DB ДАХИН БИЧИХГҮЙ.**
+`currency` нь **MNT / USD / EUR** (`config/currency.js`); дутуу бол **MNT**, танихгүй
+утга → **400** (`.strict()` ХЭВЭЭР). **PUT нь ХУУЧИН `{amountUsd}` хэлбэрийг ч
+хүлээж авна** (→ `{amount, currency:'USD'}` болж хөрвөөд persist болно), харин
+`amount` ба `amountUsd`-ийг ЗЭРЭГ, эсвэл `amountUsd`-ийг `currency`-тэй хамт
+илгээвэл **400** (хоёрдмол утга). Хадгалагдсан ХУУЧИН мөрүүд дээр ямар ч
+**bulk UPDATE АЖИЛЛААГҮЙ** — `db.getSettings()` нь УНШИХ үед
+`normalizeSubscriptions()`-ээр хөрвүүлдэг тул backend-ийн БҮХ уншигч
+(`GET /settings`, `/budget-status` …) шинэ хэлбэрийг л хардаг; хэрэглэгч
+дараагийн удаа Хадгалах дарахад шинэ хэлбэр өөрөө persist болно.
+⚠️ Захиалга нь **төлөвлөлт** тул `/budget-status`-ийн тоонд ОРДОГГҮЙ — энэ
+хөрвүүлэлт түүний нийт дүнг ХЭЗЭЭ Ч хөндөхгүй (тестээр түгжигдсэн).
 
 ### Manual savings (`routes/manualSavings.js`)
 `GET / POST /manual-savings` · `PUT/DELETE /manual-savings/:id`
@@ -788,26 +802,46 @@ Discord / Telegram / Website гурвуулан **ижил чадвартай**.
 
 ---
 
-## 12. Тест (нийт **448**, бүгд `node --test`)
+## 12. Тест (нийт **486**, бүгд `node --test`)
 
 ⚠️ Root дээрх `npm test` (= `node --test`) нь **recursive** тул доорх БҮХ багцыг
-(api/telegram/discord/dashboard оруулаад) нэг дор ажиллуулж **448** гэж мэдээлдэг.
+(api/telegram/discord/dashboard оруулаад) нэг дор ажиллуулж **486** гэж мэдээлдэг.
 Багц бүрийг тусад нь ажиллуулах командыг баруун баганад бичив.
 ⚠️ Git Bash дээр `node --test test/` нь заримдаа "MODULE_NOT_FOUND" өгдөг —
 `node --test test/*.test.js` гэж glob-оор бичвэл найдвартай.
-⚠️ **448 гэдэг тоо нь `golomt 15`-ыг (§14-ийн загварын guard-ийн 3 тест)
+⚠️ **486 гэдэг тоо нь `golomt 15`-ыг (§14-ийн загварын guard-ийн 3 тест)
 оруулсан.** Тэр guard-ийн КОД (`src/parsers/golomt.js`, `src/index.js`,
 `test/golomt.test.js`) нь энэ commit-д ОРООГҮЙ — тусдаа commit-оор ирнэ.
-Зөвхөн энэ commit-ийн модоор ажиллуулбал `golomt 12` → нийт **445**.
+Зөвхөн энэ commit-ийн модоор ажиллуулбал `golomt 12` → нийт **483**.
 
 | Багц | Тоо | Ажиллуулах |
 |---|---|---|
-| API | **262** (api 12, auto-classify 3, balance-history 18, balance 6, **by-category-drilldown 9**, budget-status 12, budget 8, category-applicability 11, dashboard 17, debt-ledger 19, debt-repayment 26, email-received-at 6, gmail-auth 12, google-auth 11, google-provider 3, manual-savings 16, partial-exclusion 12, projects 20, subcategory 18, telegram 6, token-crypto 7, travel-category 10) | `cd api && npm test` |
-| Дундын (`test/`) | **87** (golomt 15, categorize 10, shared 4, transactionActions 7, emailReceivedAt 5, categoryApplicability 9, categoryStableId 6, categoryButtonId 6, subcategories 11, **travelCategory 10**, **travelDryrun 4**) | `node --test test/*.test.js` |
+| API | **277** (api 12, auto-classify 3, balance-history 18, balance 6, **by-category-drilldown 9**, budget-status 12, budget 8, category-applicability 11, **currency-settings 15**, dashboard 17, debt-ledger 19, debt-repayment 26, email-received-at 6, gmail-auth 12, google-auth 11, google-provider 3, manual-savings 16, partial-exclusion 12, projects 20, subcategory 18, telegram 6, token-crypto 7, travel-category 10) | `cd api && npm test` |
+| Дундын (`test/`) | **105** (golomt 15, categorize 10, shared 4, transactionActions 7, emailReceivedAt 5, categoryApplicability 9, categoryStableId 6, categoryButtonId 6, subcategories 11, **travelCategory 10**, **travelDryrun 4**, **currency 18**) | `node --test test/*.test.js` |
 | Listener модуль | **12** (accounts 4, manager 4, balanceAlert 4) | `node --test src/*.test.js` |
 | Telegram | **23** (db 10, isolation 2, category-filter 6, **travel-picker 5**) | `cd telegram && npm test` |
-| Dashboard цэвэр логик | **32** (budget 12, debt 20) | `node --test dashboard/src/lib/*.test.js` |
+| Dashboard цэвэр логик | **37** (budget **17**, debt 20) | `node --test dashboard/src/lib/*.test.js` |
 | Discord | **32** (categories 6, notify 3, category-filter 7, balance 12, **travel-picker 4**) | `cd discord && npm test` |
+
+**022-ийн тестүүд (38 шинэ, 2026-12-01 — валютын модель):**
+`test/currency.test.js` (18) — `CURRENCIES`/тэмдгийн гэрээ, `isCurrency` **fail-closed**
+(`'mnt'`, `'constructor'`, тоо → false), `rateFor`, **`toMnt`: MNT нь дүнг
+ХӨНДӨХГҮЙ (ханшгүй ч)**, USD/EUR үржүүлэл + бөөрөнхийлөлт, ★ **ханш дутуу/0/өөр
+валютын ханш → `null` (0 БИШ)**, `Number(null)===0` урхи, танихгүй валют → null;
+`fromMnt` урвуу + round-trip; `normalizeSubscription` (legacy→USD, currency
+дутуу→MNT, танихгүй валют→MNT, **идемпотент**, дүнгүй→`amount:null`, object
+биш→null) · `api/test/currency-settings.test.js` (15) — ★ **хуучин
+`{amountUsd}` нь GET дээр normalize болж, ХАДГАЛАГДСАН JSON нь хуучин ЧИГЭЭРЭЭ
+үлдэнэ** (`_raw`-аар шалгасан: bulk UPDATE БАЙХГҮЙ), ★ **тэр normalize нь
+`/budget-status`-ийн `totalSpend`/`byCategory`-г ӨӨРЧЛӨХГҮЙ** (бодит зарлагатай,
+тэг биш суурь дээр), MNT 1:1 (ханшаас үл хамаарна), EUR нь `eurMnt`-ийг (usdMnt-ийг
+БИШ), ★ **танихгүй валют (`GBP`/`mnt`/`''`/тоо/null) → 400 ба тохиргоо
+ХӨНДӨГДӨХГҮЙ**, `amount`+`amountUsd` зэрэг → 400, дүнгүй → 400, `amountUsd`+`currency`
+→ 400, `.strict()` ХЭВЭЭР, сөрөг дүн → 400, per-user isolation ·
+`dashboard/src/lib/budget.test.js` (+5) — MNT marker 1:1 (ханшгүй тохиргоонд ч),
+EUR нь `eurMnt`-ээр, хуучин `amountUsd` marker USD болж уншигдана,
+★ **ханш дутуу → `amountMnt === null`, 0 БИШ** (хуучин алдааны түгжээ),
+холимог валютын цикл нийлбэр.
 
 **«Аялал жуулчлал»-ын тестүүд (33 шинэ, 2026-11-30):**
 `test/travelCategory.test.js` (10) — ТӨГСГӨЛД нэмэгдсэн эсэх, id/emoji/hex-ийн
@@ -1008,7 +1042,61 @@ PATCH огт дуудагдахгүй → мөр `pending_review` хэвээр, 
 ## 15. Одоогийн төлөв (2026-12-01)
 
 - Серверт 4 pm2 процесс online, домейн амьд.
-- **★ СҮҮЛИЙН АЖИЛ — «МӨНГӨ ЮУНД УРССАН» КАРТЫН ACCORDION DRILL-DOWN (021)
+- **★ СҮҮЛИЙН АЖИЛ — НЭГДСЭН ВАЛЮТЫН МОДЕЛЬ: MNT / USD / EUR (022)
+  (⚠️ DEPLOY ХИЙГДЭЭГҮЙ — owner батлахыг хүлээж байна):**
+  Сайт даяар нэг тогтсон валютын загвар. Дүн бүр ӨӨРИЙН эх валютаараа
+  хадгалагдаж, ЗӨВХӨН харуулах/тооцоолох үед хөрвүүлэгдэнэ. Хөндсөн файлууд:
+  **`config/currency.js` (ШИНЭ, гол)**, `api/db.js`, `api/routes/budget.js`,
+  `dashboard/src/lib/format.js`, `dashboard/src/lib/budget.js`,
+  `dashboard/src/lib/debt.js`, `dashboard/src/components/Settings.jsx`,
+  `Calendar.jsx`, `Planner.jsx`, `ManualSavings.jsx`, `DebtLedger.jsx`,
+  `test/currency.test.js` (ШИНЭ), `api/test/currency-settings.test.js` (ШИНЭ),
+  `api/test/budget.test.js`, `dashboard/src/lib/budget.test.js`.
+  1. **★ ХӨРВҮҮЛЭЛТ ГАНЦХАН ГАЗАР.** `toMnt()`/`fromMnt()` нь `config/currency.js`-д
+     (§3.1). Хатуу бичсэн БҮХ үржүүлэл устав: `lib/budget.js`-ийн **`usdToMnt()`
+     УСТСАН**, `lib/debt.js`-ийн `eurToMntDisplay` нь wrapper болов,
+     `ManualSavings`-ийн `balance.eur * fx.eurMnt` ба `r.amount * fx.eurMnt`
+     хоёул helper-ээр дамжина. Inline `$`/`€` текст (`Calendar.markerAmount`,
+     `Planner` sub, `DebtLedger.amountText` + `SummaryTile`) нь
+     **`money(n, currency)`**-оор солигдож, тэмдэг нь `CURRENCY_SYMBOL`-оос л гарна.
+  2. **★ §13.5 — ХУУРАМЧ 0 ЗАСАГДСАН.** Өмнө `usdToMnt(x, undefined)` нь
+     `Math.round(x * 0) = 0` буцааж, ханш тохируулаагүй үед захиалга «үнэгүй»
+     мэт харагддаг байв. Одоо ханш дутуу → **`null`**: Planner мөрд `—` +
+     «Ханш тохируулаагүй — хуваарилалтад ороогүй», Calendar-т «≈» ОГТ гарахгүй.
+  3. **Ямар ч валютын subscription.** Тохиргооны хэлбэр
+     `{name, day, amountUsd}` → **`{name, day, amount, currency}`** (§5).
+     ⚠️ **DB ДАХИН БИЧИГДЭЭГҮЙ** — `user_settings` дээр bulk UPDATE БАЙХГҮЙ,
+     миграц БАЙХГҮЙ. Хуучин хэлбэрийг `db.getSettings()` нь УНШИХ үед
+     `normalizeSubscriptions()`-ээр хөрвүүлдэг (нэг цэг → backend-ийн бүх
+     уншигч автоматаар). Хэрэглэгч дараагийн удаа Хадгалах дарахад шинэ хэлбэр
+     persist болно. zod `.strict()` ХЭВЭЭР; танихгүй валют → **400**.
+  4. **Гар аргаар удирдсан хадгаламж — ₮ БА € хоёулаа.** Hero карт нийт дүнг
+     хоёр хэлбэрээр (`4,524,378₮` / `≈ €1,158.25`). Ханш: амьд FX → тохиргооны
+     `eurMnt` → байхгүй бол хөрвүүлэлтгүй; аль ханш хэрэглэснийг ил бичнэ.
+     **Backend ХЭЗЭЭ Ч хөрвүүлдэггүй**, `manual_ledger_entries` ХӨНДӨГДӨӨГҮЙ.
+  5. **★ BUG FIX — тэмдэг (sign) гээгдэж байсан.** Хуучин «үүнээс €100» мөр нь
+     `Math.abs(balance.eur)` хэрэглэдэг байсан тул цэвэр EUR үлдэгдэл СӨРӨГ
+     байхад эерэг мэт харагддаг байв. Одоо `Төгрөгөөр: 4,915,000₮ ·
+     Еврогоор: −€100` (`moneySigned`, минус нь U+2212).
+  6. **Нүдээр шалгагдсан** (vite dev + `:memory:`-ээс тусдаа түр DB дээр
+     `{mnt: 4,915,000, eur: −100}` тарьж): hero `4,524,378₮ / ≈ €1,158.25` +
+     задаргаа `−€100` ✅ · амьд FX-ийг блоклоход **тохиргооны ханш руу шилжиж**
+     `4,503,000₮ / ≈ €1,092.96` + «амьд ханш татагдсангүй» ✅ · Settings-ийн
+     валютын select 3 сонголттой, Calendar/Planner `$3.99 · ≈ 14,276₮`,
+     `€10 · ≈ 41,200₮`, MNG мөр давхардалгүй ✅ · **дүн нуух горим** бүх шинэ
+     мөрөнд үйлчилж, тэмдэг ч задрахгүй (`€*****`) ✅ · **360px ба 1280px
+     хоёуланд `scrollWidth === clientWidth`** (хэвтээ scroll БАЙХГҮЙ), console
+     алдаа 0 ✅.
+  7. **Шинэ 38 тест** (api 262 → **277**, `test/` 87 → **105**, dashboard 32 →
+     **37**, root 448 → **486**, бүгд ногоон). Dashboard `npm run build` ✅.
+  8. ⚠️ **`dashboard/src/lib/api.js` ЗОРИУД ХӨНДӨГДӨӨГҮЙ** — шинэ API дуудалт
+     нэмэгдээгүй (`api.getSettings()` аль хэдийн байсан; `ManualSavings` нь
+     `settings`-ээ Calendar-аас prop-оор авна). `BudgetTracker.jsx`,
+     `Insights.jsx`, `TransactionTable.jsx` ХӨНДӨГДӨӨГҮЙ.
+  9. **DEPLOY:** **API + dashboard** (listener/bot-ууд ХӨНДӨГДӨӨГҮЙ ч
+     `config/currency.js` нь дундын тул серверт `git pull` + `pm2 reload`
+     бүгдэд нь хийх нь аюулгүй). Миграц БАЙХГҮЙ, өгөгдөлд бичилт БАЙХГҮЙ.
+- **★ ӨМНӨХ АЖИЛ — «МӨНГӨ ЮУНД УРССАН» КАРТЫН ACCORDION DRILL-DOWN (021)
   (⚠️ DEPLOY ХИЙГДЭЭГҮЙ — owner батлахыг хүлээж байна):**
   Ангиллын мөр дээр дарахад ЯГ ТЭР МӨРНИЙ ДООР тухайн сарын гүйлгээнүүд
   газар дээрээ нээгддэг боллоо. **ЗӨВХӨН УНШИХ** — гүйлгээ засах/ангилал

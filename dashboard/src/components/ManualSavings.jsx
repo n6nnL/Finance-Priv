@@ -1,12 +1,23 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api } from '../lib/api.js';
-import { money, eurFmt } from '../lib/format.js';
+import { money, moneySigned } from '../lib/format.js';
+import { toMnt, fromMnt } from '../../../config/currency.js';
 
 // Гар аргаар удирдсан хөрөнгө (бэлэн мөнгө/EUR) — Голомт Gmail listener харахгүй
 // мөнгө. BudgetTracker/BalanceHistory-аас тусдаа, НЭМЭЛТ view (тэднийг хөндөхгүй).
 // amount нь entry-ийн ЭХ валютаараа (currency талбараар заасан) хадгалагдана —
 // EUR мөрийг хэзээ ч MNT болгож хувиргаж хадгалдаггүй. MNT рүү хөрвүүлэлт зөвхөн
 // дэлгэцэнд харуулах агшинд, өнөөдрийн (эсвэл сүүлд амжилттай татсан) ханшаар.
+//
+// ★ ВАЛЮТЫН МОДЕЛЬ (нэг тогтсон):
+//   • Нийт үлдэгдлийг ХОЁР хэлбэрээр харуулна — ₮ нь үндсэн тоо, мөн ЯГ ТЭР
+//     нийт дүн €-гээр (`fromMnt`). Хоёул ижил дүнгийн хоёр харагдац.
+//   • Хөрвүүлэлт ЗӨВХӨН ЭНД (frontend), `/api/fx-rates`-ийн амьд ханшаар;
+//     амьд ханш унавал тохиргооны `eurMnt` рүү fallback; аль ч ханш байхгүй
+//     бол хөрвүүлэлт ОГТ ХИЙХГҮЙ (§13.5). Аль ханш хэрэглэснийг доор бичнэ.
+//   • BACKEND ХЭЗЭЭ Ч ХӨРВҮҮЛДЭГГҮЙ — `balance` нь {mnt, eur} тусдаа.
+//   • ⚠️ Задаргааны мөр ТЭМДЭГ (sign) ХАДГАЛНА (`moneySigned`): цэвэр EUR
+//     үлдэгдэл СӨРӨГ байж болно, Math.abs нь тэр мэдээллийг гээдэг байсан.
 
 const TEAL = '#1F7A6B';
 const RED = '#D8483B';
@@ -17,7 +28,7 @@ const inputCls = 'h-[42px] px-[12px] border-[1.5px] border-cream-input rounded-[
 const labelCls = 'text-[13px] font-medium text-[#6E665A] mb-[6px] block';
 const cardCls = 'bg-cream-card border border-cream-border rounded-card p-[18px] flex flex-col gap-[16px]';
 
-export default function ManualSavings() {
+export default function ManualSavings({ settings }) {
   const [data, setData] = useState(null); // { rows, balance:{mnt,eur} } | null (ачаалж байна)
   const [err, setErr] = useState('');
   const [form, setForm] = useState(emptyForm);
@@ -92,11 +103,25 @@ export default function ManualSavings() {
   if (err) return <div className={cardCls}><div className="text-[14px] text-[#D8483B]">{err}</div></div>;
   if (!data) return <div className={cardCls}><div className="text-[14px] text-[#8C8578]">Ачаалж байна…</div></div>;
 
-  const { rows, balance } = data; // balance = { mnt, eur }
-  const eurConverted = balance.eur !== 0 && fx?.eurMnt ? balance.eur * fx.eurMnt : null;
+  const { rows, balance } = data; // balance = { mnt, eur } — backend хөрвүүлээгүй
+
+  // ── Ханшийн сонголт: амьд FX → тохиргооны eurMnt → байхгүй ──────────────
+  // `rates` нь config/currency.js-ийн гэрээт хэлбэр ({eurMnt}); аль нь ч
+  // байхгүй бол null → хөрвүүлэлт хийгдэхгүй, хуурамч тоо гарахгүй.
+  const liveEurMnt = Number(fx?.eurMnt) > 0 ? Number(fx.eurMnt) : null;
+  const settingsEurMnt = Number(settings?.eurMnt) > 0 ? Number(settings.eurMnt) : null;
+  const eurRate = liveEurMnt ?? settingsEurMnt;
+  const rateSource = liveEurMnt != null ? (fx?.stale ? 'stale' : 'live') : settingsEurMnt != null ? 'settings' : null;
+  const rates = eurRate != null ? { eurMnt: eurRate } : null;
+
+  // EUR хэсгийг ₮ болгож нийт дүнг гаргана (ханшгүй бол EUR нь нийлбэрт
+  // ОРОХГҮЙ — тэр тохиолдолд доор тусад нь сэрэмжлүүлнэ).
+  const eurConverted = balance.eur !== 0 ? toMnt(balance.eur, 'EUR', rates) : 0;
   const combinedMnt = balance.mnt + (eurConverted ?? 0);
   const balNeg = combinedMnt < 0;
-  const showEurCaveat = balance.eur !== 0 && !fx?.eurMnt;
+  const showEurCaveat = balance.eur !== 0 && eurConverted == null;
+  // ЯГ ТЭР нийт дүнг €-гээр (хоёр дахь харагдац).
+  const combinedEur = fromMnt(combinedMnt, 'EUR', rates);
 
   return (
     <div className={cardCls}>
@@ -109,17 +134,38 @@ export default function ManualSavings() {
 
       <div className="rounded-[12px] p-[16px] text-white" style={{ background: 'linear-gradient(135deg,#1F7A6B,#2E9E7E)' }}>
         <div className="text-[13px] text-[rgba(255,255,255,0.82)] mb-[6px]">Гар аргаар удирдсан үлдэгдэл</div>
-        <div className="font-display font-semibold text-[26px] tracking-[-0.5px] whitespace-nowrap">
-          {balNeg ? '−' : ''}{money(Math.abs(combinedMnt))}
+        {/* Нийт дүн — ₮ нь үндсэн тоо, ЯГ ТЭР дүн € нь хажууд/доор нь */}
+        <div className="flex flex-wrap items-baseline gap-x-[10px] gap-y-[2px]">
+          <span className="font-display font-semibold text-[26px] tracking-[-0.5px] whitespace-nowrap">
+            {balNeg ? '−' : ''}{money(Math.abs(combinedMnt))}
+          </span>
+          {combinedEur != null && (
+            <span className="font-display font-semibold text-[16px] text-[rgba(255,255,255,0.86)] whitespace-nowrap">
+              ≈ {moneySigned(combinedEur, 'EUR')}
+            </span>
+          )}
         </div>
+
         {showEurCaveat && (
           <div className="text-[13px] text-[rgba(255,255,255,0.75)] mt-[4px] whitespace-nowrap">
-            + €{eurFmt(Math.abs(balance.eur))} (ханш алга — нийлбэрт ороогүй)
+            + {moneySigned(balance.eur, 'EUR')} (ханш алга — нийлбэрт ороогүй)
           </div>
         )}
-        {!showEurCaveat && balance.eur !== 0 && (
-          <div className="text-[13px] text-[rgba(255,255,255,0.75)] mt-[4px] whitespace-nowrap">
-            үүнээс €{eurFmt(Math.abs(balance.eur))} (ойролцоогоор {money(Math.abs(eurConverted))})
+
+        {/* ★ Задаргаа — ТЭМДЭГ ХАДГАЛНА (цэвэр EUR сөрөг байж болно) */}
+        {balance.eur !== 0 && (
+          <div className="text-[13px] text-[rgba(255,255,255,0.75)] mt-[4px] flex flex-wrap gap-x-[8px]">
+            <span className="whitespace-nowrap">Төгрөгөөр: {moneySigned(balance.mnt)}</span>
+            <span className="whitespace-nowrap">· Еврогоор: {moneySigned(balance.eur, 'EUR')}</span>
+          </div>
+        )}
+
+        {/* Аль ханш хэрэглэснийг ил хэлнэ (хэрэглэгч тоог шалгах боломжтой) */}
+        {rateSource && (
+          <div className="text-[13px] text-[rgba(255,255,255,0.65)] mt-[4px] whitespace-nowrap">
+            {rateSource === 'live' && `Өнөөдрийн ханшаар: ${money(eurRate)}/€`}
+            {rateSource === 'stale' && `Сүүлд татсан ханшаар: ${money(eurRate)}/€`}
+            {rateSource === 'settings' && `Тохиргооны ханшаар: ${money(eurRate)}/€ (амьд ханш татагдсангүй)`}
           </div>
         )}
       </div>
@@ -185,16 +231,16 @@ export default function ManualSavings() {
             <span className="min-w-0 flex-1 truncate text-[13px] text-[#6E665A]">
               {r.note || ''}
               {r.currency !== 'EUR' && r.amountEur != null && r.exchangeRate != null && (
-                <span className="text-[#A39A8A]"> (€{r.amountEur} × {r.exchangeRate})</span>
+                <span className="text-[#A39A8A]"> ({money(r.amountEur, 'EUR')} × {r.exchangeRate})</span>
               )}
             </span>
             <span className="font-display font-semibold text-[14px] whitespace-nowrap shrink-0" style={{ color: r.type === 'deposit' ? TEAL : RED }}>
               {r.type === 'deposit' ? '+' : '−'}
               {r.currency === 'EUR' ? (
                 <>
-                  €{eurFmt(r.amount)}
-                  {fx?.eurMnt != null && (
-                    <span className="text-[13px] font-normal text-[#A39A8A]"> ≈ {money(r.amount * fx.eurMnt)} (ойролцоогоор)</span>
+                  {money(r.amount, 'EUR')}
+                  {toMnt(r.amount, 'EUR', rates) != null && (
+                    <span className="text-[13px] font-normal text-[#A39A8A]"> ≈ {money(toMnt(r.amount, 'EUR', rates))}</span>
                   )}
                 </>
               ) : (

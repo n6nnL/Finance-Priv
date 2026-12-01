@@ -17,8 +17,15 @@ const TYPE = {
 };
 const PRIORITY = ['income', 'personal', 'subscription'];
 
+// Тэмдэглэгээний дүн. ★ Захиалга нь ЭХ валютаараа харагдана; валют нь MNT биш
+// бол тохиргооны ханшаар бодсон «≈ X₮» нэмэгдэнэ. Ханш дутуу бол (amountMnt
+// null) ойролцоо утга ОГТ харуулахгүй — хуурамч тоо гаргахгүй (§13.5).
 function markerAmount(mk) {
-  if (mk.type === 'subscription') return `$${mk.amountUsd} · ${money(mk.amountMnt)}`;
+  if (mk.type === 'subscription') {
+    const own = money(mk.amount, mk.currency);
+    if (mk.currency === 'MNT') return own;
+    return mk.amountMnt != null ? `${own} · ≈ ${money(mk.amountMnt)}` : own;
+  }
   if (mk.amountMnt != null) return money(mk.amountMnt);
   return '';
 }
@@ -167,8 +174,9 @@ export default function Calendar() {
       {/* Real-time tracker — тусдаа view (Planner-г хөндөхгүй) */}
       <BudgetTracker />
 
-      {/* Гар аргаар удирдсан хөрөнгө — ТУСДАА, НЭМЭЛТ view (дээрхийг хөндөхгүй) */}
-      <ManualSavings />
+      {/* Гар аргаар удирдсан хөрөнгө — ТУСДАА, НЭМЭЛТ view (дээрхийг хөндөхгүй).
+          `settings` нь ЗӨВХӨН амьд FX унасан үеийн ханшийн fallback-д (eurMnt). */}
+      <ManualSavings settings={settings} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[18px] items-start">
         {/* ── Left: calendar ── */}

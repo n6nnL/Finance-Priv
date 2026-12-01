@@ -64,7 +64,9 @@ test('PUT then GET settings round-trip (server-side хадгална)', async ()
   assert.equal(settings.salaryAmount, 3200000);
   assert.equal(settings.paydayDay, 10);
   assert.equal(settings.usdMnt, 3600);
-  assert.deepEqual(settings.subscriptions, payload.subscriptions);
+  // ★ ВАЛЮТ: хуучин хэлбэрээр (amountUsd) илгээсэн ч ШИНЭ хэлбэрт хөрвүүлэгдэж
+  //   хадгалагдана (currency ЯВЦУУ USD). Дүн нь ХӨНДӨГДӨХГҮЙ.
+  assert.deepEqual(settings.subscriptions, [{ name: 'Spotify', day: 3, amount: 9.99, currency: 'USD' }]);
   assert.deepEqual(settings.categoryAllocations, payload.categoryAllocations);
 });
 

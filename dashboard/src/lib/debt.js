@@ -8,7 +8,12 @@
 //  50,000₮ өртэй бөгөөд та түүнд 20 EUR өртэй байж болно, эдгээр нь ӨӨР
 //  өр. Хөрвүүлэлт зөвхөн ХАРУУЛАХ (display) үед, амьд ханшаар, тусад нь.
 //  Ханш байхгүй бол хөрвүүлэлт хийхгүй (null) — хуурамч тоо ХЭЗЭЭ Ч гаргахгүй.
+//
+//  ⚠️ Хөрвүүлэлтийн арифметик нь config/currency.js-д (★ single source, §13.9) —
+//  энд `amount * rate` хатуу бичигдэхгүй.
 // ============================================================
+
+import { toMnt } from '../../../config/currency.js';
 
 /** Нээлттэй бичлэгийн тэмдэгтэй дүн: i_lent → эерэг (тэр өртэй), i_borrowed → сөрөг. */
 export function signedAmount(entry) {
@@ -85,14 +90,10 @@ export function totalsByCurrency(balances) {
  * @returns {number|null}
  */
 export function eurToMntDisplay(amount, eurMnt) {
-  const rate = Number(eurMnt);
-  if (!Number.isFinite(rate) || rate <= 0) return null;
-  // ⚠️ null/undefined-ийг тодорхой таслана — Number(null)===0 тул эс бөгөөс
-  // "дүн байхгүй" гэдгийг "0₮" гэж ХУДАЛ харуулна.
-  if (amount == null) return null;
-  const a = Number(amount);
-  if (!Number.isFinite(a)) return null;
-  return a * rate;
+  // ⚠️ Арифметик нь ЗӨВХӨН config/currency.js-д (§13.9) — тэр нь null/undefined
+  // дүн, дутуу/0 ханшийг ТОДОРХОЙ таслаж `null` буцаана (Number(null)===0 тул
+  // эс бөгөөс "дүн байхгүй" гэдгийг "0₮" гэж ХУДАЛ харуулна).
+  return toMnt(amount, 'EUR', { eurMnt });
 }
 
 /**
