@@ -21,7 +21,9 @@
 удаа автоматаар ангилдаг. Хувийн хэрэглээнээс **олон хэрэглэгчийн (multi-tenant)**
 бүтээгдэхүүн болж өргөжсөн.
 
-Домейн: `https://golomt-fin.duckdns.org` (DuckDNS + Let's Encrypt + Nginx → :3000).
+Домейн: **`https://yourfinance.up.railway.app`** (Railway, 2026-12-03-аас).
+Хуучин `https://golomt-fin.duckdns.org` (AWS EC2 + DuckDNS + Nginx) нь **rollback-ийн зам
+болж үлдсэн** — AWS дээр pm2 зогссон, DuckDNS хөндөөгүй (§10.4).
 
 ---
 
@@ -44,8 +46,10 @@
 | AI (сонголттой) | **Anthropic Messages API** (`claude-haiku-4-5`), prompt caching-тэй | Танигдаагүй мерчантад САНАЛ өгнө. Default OFF |
 | Ханш | **open.er-api.com** (үнэгүй, key-гүй), 1 цагийн in-memory кэш | USD/EUR → MNT амьд ханш |
 | Тест | **`node --test`** (built-in) | Гадны framework огт байхгүй |
-| Process manager | **pm2** (`ecosystem.config.cjs`, 4 процесс) | autorestart, reboot-д авто |
-| Reverse proxy | **Nginx** + certbot | :443 → 127.0.0.1:3000 |
+| Process manager | **pm2** (`ecosystem.config.cjs`, 4 процесс) | autorestart, reboot-д авто. Railway-д `pm2-runtime` нь контейнерийн **PID 1** |
+| Hosting | **Railway** — нэг service, Dockerfile build, `/data` volume | 2026-12-03-аас. AWS EC2 2026-12-09-д зогсох тул шилжсэн. TLS/домейн Railway-ээс автоматаар |
+| Container | **`node:24-bookworm-slim`**, multi-stage ([`Dockerfile`](Dockerfile)) | Dashboard-ыг build stage-д build хийж, runtime-д зөвхөн prod dep → image жижиг |
+| Reverse proxy | — (Railway edge) | Хуучин AWS дээр **Nginx** + certbot (:443 → 127.0.0.1:3000). Railway-д Nginx ХЭРЭГГҮЙ — edge шууд :3000 рүү |
 
 **Онцлог:** гуравдагч талын пакет ХАМГИЙН БАГА. Rate limit, .env parser, logger, ops-alert,
 crypto бүгд гараар бичигдсэн (`express-rate-limit`, `dotenv`, `winston` г.м. байхгүй).
@@ -763,21 +767,93 @@ Discord / Telegram / Website гурвуулан **ижил чадвартай**.
 
 ## 10. Deploy / ops
 
-- **pm2 4 процесс:** `bank-listener` (`src/index.js`), `bank-api` (`api/server.js`),
-  `bank-discord`, `bank-telegram`. autorestart, `min_uptime 30s`, `max_restarts 20`.
-- **Nginx** :80/:443 (certbot) → `proxy_pass http://127.0.0.1:3000`. API нь `dashboard/dist`-г
-  static serve хийдэг → **нэг origin, CORS хэрэггүй**.
-- **2 төрлийн redeploy:**
-  - *Dashboard-only:* локалд `npm run build` → `scp dist` (pm2 reload ХЭРЭГГҮЙ).
-  - *Full:* push → серверт `git pull` + `npm install` (5 газар) + build + `pm2 reload all`.
-    **Өмнө нь DB backup ЗААВАЛ.**
-- ⚠️ **API + listener-ийг ХАМТ deploy хий** — шинэ API нь `userId`-гүй ingest-ийг 400-аар
-  reject хийдэг тул хуучин listener-тэй зэрэгцвэл гүйлгээ АЛДАГДАНА.
+### 10.1 Хаана ажилладаг — **Railway** (2026-12-03-аас)
+
+- **Нэг service:** `Finance-Priv` (project `superb-encouragement`, environment `production`,
+  region Southeast Asia). Домейн `https://yourfinance.up.railway.app`.
+- **Build:** repo-ийн [`Dockerfile`](Dockerfile) (multi-stage, `node:24-bookworm-slim`).
+  Build stage-д `dashboard/` npm ci + build; **`config/`-г ЗААВАЛ хуулна** — dashboard-ийн
+  source нь `../../../config/*.js`-г импортлодог. Runtime stage-д root/api/discord/telegram
+  тус бүрд prod dep (4 газарт ӨӨР өөр `package-lock.json`), `tzdata`, `ENV TZ=Asia/Ulaanbaatar`,
+  `pm2@5.4.3` global.
+- **Процесс:** `ENTRYPOINT` = [`docker-entrypoint.sh`](docker-entrypoint.sh) →
+  `pm2-runtime start ecosystem.config.cjs` → **ижил 4 процесс** (listener/api/discord/telegram).
+  pm2 нь PID 1 тул аль нэг нь унавал pm2 дотроо дахин асаана; бүхэлдээ унавал Railway
+  `restartPolicyType: ON_FAILURE` (max 10) дахин асаана.
+- **Volume:** `finance-priv-volume` → `/data` (500 MB). **2 SQLite DB хоёулаа** тэнд:
+  `/data/transactions.sqlite` (API/bot), `/data/listener.sqlite` (listener). Bot-ийн state ч
+  тэнд: `/data/discord-state.json`, `/data/telegram-state.json`.
+- **Port:** Railway variable `PORT=3000` **ба** домейны `targetPort=3000` хоёуланг хатуу
+  тогтоосон (`api/config.js` нь `PORT`-ыг л уншина).
+
+### 10.2 ⚠️ Орчны хувьсагчдыг ЯАЖ тавьдаг — `APP_ENV_BUNDLE_B64`
+
+Railway-ийн service-level variable нь контейнерт **системийн env** болж ирдэг.
+[`config/loadEnv.js`](config/loadEnv.js) нь `process.env[key] === undefined` үед л файлаас
+бичдэг → **систем env ҮРГЭЛЖ дийлнэ**. Гэтэл `DB_PATH` нь root (`listener.sqlite`) ба
+`api/.env` (`transactions.sqlite`) дээр **ӨӨР утгатай байх ЁСТОЙ**. Тиймээс:
+
+> **Аппын тохиргоог service-level variable-аар ХЭЗЭЭ Ч бүү тавь.**
+> Тэнд ЗӨВХӨН `PORT` ба `APP_ENV_BUNDLE_B64` хоёр байна.
+
+`APP_ENV_BUNDLE_B64` = `.env` + `api/.env` хоёрыг агуулсан `tar.gz`-ийн base64.
+Entrypoint нь түүнийг `/app`-д задалж (зөвхөн файлын **НЭРийг** логдоно), `chmod 600`
+тавиад pm2-г асаана. Бундл БАЙХГҮЙ бол → **maintenance mode** (`sleep infinity`):
+процесс эхлэхгүй, crash loop ч гарахгүй.
+
+**Нэг env утга солих бүрэн дэс дараалал:**
+
+1. Локал `.env` / `api/.env`-ээ засна (`D:\golomt-migration-backup\<TS>\aws\` дахь хуулбар
+   нь live-тай ижил эх хувь).
+2. ```bash
+   node scripts/railway-env-bundle.mjs \
+     --src <.env агуулсан фолдер> \
+     --out <repo-гаас ГАДНА фолдер> \
+     --domain yourfinance.up.railway.app
+   ```
+   Скрипт нь зам/URL-уудыг Railway-д тохируулж (`/data/...`, шинэ домейн) өөрчилсөн
+   түлхүүрийн **НЭРийг** хэвлээд `app-env-bundle.tar.gz.b64` үүсгэнэ. `--out` нь repo
+   дотор байвал скрипт өөрөө зогсоно.
+3. `railway variables --service Finance-Priv --set "APP_ENV_BUNDLE_B64=<файлын агуулга>"`
+   — утгыг shell хувьсагчид **файлаас уншиж** дамжуул, терминалд бүү хэвлэ.
+4. Railway автоматаар redeploy хийнэ (§10.3-ийн тасалдал үйлчилнэ).
+
+### 10.3 Код deploy
+
+- `git push origin main` → Railway GitHub trigger → Docker build → шинэ deploy.
+  Гараар: `railway up` ЭСВЭЛ Railway UI-аас Redeploy.
+- ⚠️ **Zero-downtime БАЙХГҮЙ:** нэг volume хоёр container-д зэрэг mount болохгүй тул
+  Railway хуучныг зогсоосны ДАРАА шинийг асаана → deploy бүрт **~30-60 сек тасалдал**.
+  Тэр хугацаанд ирсэн и-мэйлийг listener дахин асахдаа **catch-up**-аар нөхнө.
+- Dashboard-only өөрчлөлт ч ижил замаар — `scp dist` гэж байхаа БОЛЬСОН.
+- **API + listener-ийг ХАМТ deploy хийх** шаардлага (шинэ API нь `userId`-гүй ingest-ийг
+  400-аар reject хийдэг) нь Railway-д **автоматаар биелдэг** — хоёулаа нэг image-д.
+- Лог: `railway logs --service Finance-Priv` (trial дээр 7 хоног хадгалагдана).
+
+### 10.4 AWS EC2 — rollback-ийн зам (2026-12-03-аас STANDBY)
+
+- AWS дээрх апп **хэвээр суусан**, pm2 нь **зогссон** (`pm2 stop all`, 2026-12-03 03:20 UTC).
+  DuckDNS нь `golomt-fin.duckdns.org`-ыг **ХЭВЭЭР AWS рүү** чиглүүлж байна.
+- **Rollback = 2 алхам, DNS хөндөхгүй:** (1) Railway-ээс `APP_ENV_BUNDLE_B64` variable-ыг
+  УСТГА → maintenance mode, (2) AWS дээр `pm2 start all`.
+- ⚠️ **AWS ба Railway-ийн listener/bot-ууд ЗЭРЭГ ажиллаж БОЛОХГҮЙ** — Telegram 409
+  conflict, Discord давхар мэдэгдэл, Gmail давхар ingest болно.
+- EC2 2026-12-09-д зогсох тул rollback-ийн цонх түүнээс өмнө.
+
+### 10.5 Ops
+
 - Ops мониторинг: `OPS_WEBHOOK_URL` (Discord webhook, owner-т) — шинэ хэрэглэгч бүртгэл,
   `gmail-reauth-needed`, `balance-parse-drift`, sustained 5xx, uncaughtException.
-- Серверийн spec бага (908Mi RAM, ~6.7G disk, 2G swap) — диск ихэвчлэн OS/snap/apt cache-ээр
-  дүүрдэг, апп өөрөө ~200M. `sudo apt clean` аюулгүй.
-- Дэлгэрэнгүй: [`deploy/DEPLOY_RUNBOOK.md`](deploy/DEPLOY_RUNBOOK.md), [`DEPLOYMENT.md`](DEPLOYMENT.md).
+- Контейнерийн хязгаар (trial plan): **1 GB RAM / 2 vCPU**. ⚠️ pm2-ийн
+  `max_memory_restart` нийлбэр нь яг 300+250+250+200 = **1000 MB** = контейнерийн хязгаар
+  → pm2 аль нэгийг дахин асаахаас ӨМНӨ контейнер бүхэлдээ OOM болох **теоретик** эрсдэл.
+  AWS дээрх бодит хэрэглээ ~259 MB байсан тул зай бий, гэхдээ ачаалал өсвөл
+  `max_memory_restart`-ыг буулгах эсвэл plan өсгөх хэрэгтэй.
+- ⚠️ **Volume backup trial дээр БАЙХГҮЙ** (`maxBackupsCount: 0`). Одоогийн баталгаа нь
+  зөвхөн `D:\golomt-migration-backup\` дахь гарын хуулбар → backup стратеги нь
+  нээлттэй ажил (§15).
+- Дэлгэрэнгүй: [`deploy/DEPLOY_RUNBOOK.md`](deploy/DEPLOY_RUNBOOK.md),
+  [`DEPLOYMENT.md`](DEPLOYMENT.md) (хоёулаа AWS-ийн түүхэн заавар ч агуулна).
 
 ---
 
@@ -798,7 +874,17 @@ Discord / Telegram / Website гурвуулан **ижил чадвартай**.
 `LOGIN_OAUTH_REDIRECT_URI`, `GOOGLE_ALLOWED_EMAILS`, `AUTH_OPEN_SIGNUP`, `DASHBOARD_BASE_URL`,
 `AUTH_LOCAL_ENABLED`, `AI_CATEGORIZATION_ENABLED`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`
 
-**ИЖИЛ байх ЁСТОЙ хосууд:** `TOKEN_ENC_KEY` (root ↔ api), `JWT_SECRET` (root ↔ api ↔ telegram).
+**ИЖИЛ байх ЁСТОЙ хосууд:** `TOKEN_ENC_KEY` (root ↔ api), `JWT_SECRET` (root ↔ api ↔ telegram),
+`WEBSITE_API_KEY` (root) ↔ `LISTENER_API_KEY` (api), `GMAIL_GOOGLE_CLIENT_ID` (root ↔ api).
+
+**Railway service-level variable (ЗӨВХӨН 2):** `PORT`, `APP_ENV_BUNDLE_B64` (§10.2).
+Бусдыг тэнд тавих нь `loadEnv`-ийн дарааллыг эвдэнэ.
+
+**Railway-д бундлаар дарагддаг зам/URL түлхүүрүүд:** root — `DB_PATH`, `API_DB_PATH`,
+`DISCORD_DB_PATH`, `TELEGRAM_DB_PATH`, `DISCORD_STATE_PATH`, `TELEGRAM_STATE_PATH`,
+`DASHBOARD_PUBLIC_URL`; `api/.env` — `DB_PATH`, `LOGIN_OAUTH_REDIRECT_URI`.
+⚠️ Харин `OAUTH_REDIRECT_URI` (root) нь **desktop client-ийн loopback** (`localhost:53682`)
+тул ХЭВЭЭР, `WEBSITE_API_URL` нь контейнер дотор `localhost:3000` тул ХЭВЭЭР.
 
 ---
 
@@ -1017,9 +1103,9 @@ PATCH огт дуудагдахгүй → мөр `pending_review` хэвээр, 
 | Google "Testing" mode | refresh token ~7 хоногт хүчингүй болж болзошгүй → `reauth_needed` → Settings-ээс дахин холбоно |
 | `redirect_uri_mismatch` | Desktop-type client-ийг Web урсгалд ашигласнаас. Шийдэл: зөв төрлийн шинэ client (§7.2) |
 | `unauthorized_client` refresh дээр | Token-ыг олгосон client-ээр л сэргээх ёстой → `gmail_oauth_client` |
-| `git pull --ff-only` серверт | Commit хийгээгүй локал өөрчлөлт байвал abort |
-| Node хувилбар | **22.5+ ЗААВАЛ** (`node:sqlite`). Сервер дээр Node 24 |
-| Timezone | `balanceHistory.js` UTC+8-г ХАТУУ ашиглана; `budgetCycle.js` нь серверийн `Asia/Ulaanbaatar` тохиргоонд найддаг |
+| `git pull --ff-only` серверт | Commit хийгээгүй локал өөрчлөлт байвал abort. **(AWS-ийн үеийн — Railway-д git pull хийдэггүй)** |
+| Node хувилбар | **22.5+ ЗААВАЛ** (`node:sqlite`). AWS дээр Node 24; Railway image нь `node:24-bookworm-slim` |
+| Timezone | `balanceHistory.js` UTC+8-г ХАТУУ ашиглана; `budgetCycle.js` нь процессийн `Asia/Ulaanbaatar` тохиргоонд найддаг. Railway-д `Dockerfile`-ийн `tzdata` + `ENV TZ=Asia/Ulaanbaatar` үүнийг хангана — тэр хоёрыг УСТГАХГҮЙ |
 | Rate limiter | In-memory — олон instance/cluster-т Redis рүү шилжих хэрэгтэй болно |
 | Root `golomt.js` | Repo-ийн үндэст байгаа `golomt.js` нь **хуучин, ашиглагдахгүй хуулбар** (зөвхөн EASYINFO загварыг мэднэ). Бодит parser бол [`src/parsers/golomt.js`](src/parsers/golomt.js) (5 загвар). Ямар ч код үүнийг импортлодоггүй — цэвэрлэх боломжтой |
 | Google Sheets | Хуучин баримтад дурдагддаг ч ашиглагдахгүй. Бодит storage бол SQLite. (Python legacy файлууд одоо repo-д БАЙХГҮЙ) |
@@ -1036,12 +1122,35 @@ PATCH огт дуудагдахгүй → мөр `pending_review` хэвээр, 
 | ⚠️ **019: `direction`-ийн CHECK-ийг өргөтгөх гэж бүү оролд** | `CHECK (direction IN ('i_lent','i_borrowed'))` нь `CREATE TABLE` дотор шатсан — SQLite-д өргөтгөх ганц зам нь 12 алхамт **table rebuild**. Буцаалтад шинэ утга ХЭРЭГГҮЙ (эсрэг direction нь netting-д ижил утгатай). Ижил зарчим `status`, `currency` баганад ч үйлчилнэ |
 | ⚠️ **Parser нь ЗӨВХӨН илгээгчээр шүүдэг — гүйлгээний БИШ и-мэйл ч «гүйлгээ» болдог** | `src/index.js`-ийн `senderMatches()` нь ЗӨВХӨН `from === alert@golomtbank.com`-ыг шалгана; **загварын (template) шалгалт БАЙХГҮЙ**. `src/parsers/golomt.js` дараа нь: (1) `Гүйлгээний дүн` ЭСВЭЛ **`Дүн`** label байвал дүн олдсон гэж үзнэ (`Дүн` нь substring тул «Нийт дүн» гэх мэтэд ч таарна), (2) огнооны label байхгүй бол **текст доторх эхний `YYYY-MM-DD`/`YYYY/MM/DD` токен**-оор огноо авна, (3) `-` тэмдэг ч, `зарлага/данснаас/илгээв` ч, `орлог/дансанд/хүлээн авав` ч байхгүй бол **`else type = 'income'`** гэж ӨГӨГДМӨЛӨӨР орлого болгоно. Тиймээс сурталчилгаа/тайлан/мэдэгдлийн и-мэйл нь «тайлбаргүй · данс `-` · үлдэгдэл NULL · Орлого» гэсэн хиймэл гүйлгээ болж бүртгэгдэнэ. ⚠️ **Ийм и-мэйл тогтмол ирвэл тус бүр ШИНЭ `Message-ID`-тэй тул API-ийн `message_id UNIQUE` дедуп үүнийг ТАСЛАХГҮЙ** — мөр бүр ШИНЭ id, ШИНЭ Discord мэдэгдэл («давтагдаж байна» гэж харагдана). Шинж тэмдэг: `description IS NULL AND account_last4 IS NULL AND account_balance IS NULL`. `txn_date` NULL мөр (ж: id=1144) нь ижил гаралтай. ✅ **2026-10-27-нд production DB-ээс БАТЛАГДСАН:** банкны сугалаат аяны сурталчилгааны и-мэйл 3 удаа ирж (листенерийн `raw_subject` гурвуулаа ижил, UID 7237 → 7621 → 7832 өсөх дараалалтай), тус бүр ШИНЭ `Message-ID`-тэй учраас 3 тусдаа мөр болсон (id 1129 / 1227 / 1287 — ижил дүн, ижил `txn_date`). Ижил шинжтэй мөр DB-д бүгд 10. Анхаарах нь: ижил аяны ӨӨР гарчигтай и-мэйл болон бусад сурталчилгаа 55 удаа `parse_failed` («Шаардлагатай талбар (amount) олдсонгүй») болж ЗӨВ тасарсан — зөвхөн дүнгийн тоо агуулсан ЭНЭ загвар нэвтэрдэг. ✅ **ЗАСАГДСАН (2026-11-30) — DEPLOY ХИЙГДСЭН / LIVE 2026-12-01, commit `cf2a9ee`:** 4 дэх дахилт (id=1374, UID 8083, 2026-11-27) гарсны дараа **загварын guard** нэмэгдэв. `parseGolomt` одоо `templateOk` буцаана (утга / данс-картын сүүлийн орон / үлдэгдэл — ГУРВУУЛАА хоосон бол false), `src/index.js`-ийн шинэ 5.1 алхам түүнийг `skipped` болгож **push ХИЙХГҮЙ** → dashboard-д мөр үүсэхгүй, Discord мэдэгдэхгүй, ops сэрэмжлүүлэг ч илгээхгүй (зөвхөн log). Мөн `else type = 'income'` ӨГӨГДМӨЛ ХАСАГДСАН (дохиогүй бол `expense`). Production-ы 1376 мөр дээр шалгасан: guard нь ЗӨВХӨН тэр 12 сурталчилгааны мөрийг тасална (жинхэнэ гүйлгээ 0); өгөгдмөл орлогын замаар орсон 13 мөрөөс 12 нь сурталчилгаа, 1 нь картын анхны гүйлгээ (id=802, зарлага) — жинхэнэ орлого ганц ч байхгүй. FIRSTTXN загвар маскнаас сүүлийн орон олдог тул нэвтэрнэ. Тест: `test/golomt.test.js`-д 3 шинэ тест (root 406 ✅, api 243 ✅). ⚠️ Одоо байгаа 12 мөр (4×1,000,001 + 8 жижиг) DB-д ХЭВЭЭР — цэвэрлэгээ хийгдээгүй |
 | Хасалтын хязгаар хаана хэрэгжсэн бэ | `excluded_amount ≥ 0` — **баганын CHECK**. `excluded_amount ≤ amount` — SQLite-д cross-column CHECK бичих боломжгүй тул **API давхарга (`setTransactionExcludedAmount`) + 2 trigger** (INSERT/UPDATE, `1e-6` хүлцэлтэй). Float нийлбэрийн бөөрөнхийлөлт "бүрэн хасагдсан"-ыг эвдэхээс сэргийлж `EXCLUSION_EPS = 1e-6` хэрэглэдэг |
+| ⚠️ **Railway: maintenance mode** | `APP_ENV_BUNDLE_B64` variable байхгүй бол entrypoint нь `sleep infinity` болж процесс асахгүй (crash loop-оос сэргийлэх + AWS-тай зэрэг ажиллахаас хамгаалах зориулалттай). Deploy "SUCCESS" харагдаад апп ажиллахгүй бол ХАМГИЙН ТҮРҮҮНД үүнийг шалга |
+| ⚠️ **Railway: аппын env-ийг service variable-аар бүү тавь** | Service variable нь системийн env болж `config/loadEnv.js`-ийн файлаас уншсан утгыг ДАРНА. `DB_PATH` root/api дээр ӨӨР байх ёстой тул энэ нь listener ба API-г **нэг DB рүү** чиглүүлж чимээгүй гэмтээнэ. Зөвхөн `PORT` + `APP_ENV_BUNDLE_B64` (§10.2) |
+| ⚠️ **Railway: `PORT`-ыг хатуу тогтоо** | Railway өгөгдмөлөөр 8080 тааж болзошгүй, домейны `targetPort` ч түүнийг дагана. `PORT=3000` **ба** `railway domain update <домейн> --port 3000` хоёуланг тавь — эс бөгөөс домейн 502 буцаана |
+| ⚠️ **Railway: volume-тэй service нь zero-downtime БИШ** | Нэг volume хоёр container-д зэрэг mount болохгүй тул deploy бүрт ~30-60 сек тасалдана. И-мэйлийг listener-ийн catch-up нөхнө, гэхдээ dashboard тэр хугацаанд бүтэн унана |
+| ⚠️ **`/data`-аас ГАДНА бичсэн нь АЛДАГДАНА** | Container filesystem нь deploy бүрт шинэ. DB, bot state — бүгд `/data` дор байх ЁСТОЙ. `/app/logs` нь pm2-ийн түр зуурын лог (Railway өөрөө логийг хадгална) |
+| ⚠️ **`railway.json` 2027-01-01-д хүчингүй** | Config-as-Code deprecated → `.railway/railway.ts` (`railway config migrate`). Түүнээс өмнө шилжүүлэх ХЭРЭГТЭЙ, эс бөгөөс Dockerfile builder сонголт үйлчлэхгүй болно |
+| ⚠️ **`railway ssh` ажиллахгүй байсан** | Key зөв бүртгэгдсэн ч "Using SSH key from file..." дээр өлгөгддөг (2026-12-03). Volume-ийг шалгах бодит зам: `railway volume files download` → локалд `node:sqlite`-ээр `integrity_check`. Windows дээр **remote** замд `MSYS_NO_PATHCONV=1`, **локал** замд Windows хэлбэр (`D:/...`) ХЭРЭГТЭЙ |
+| ⚠️ **`/api/health` БАЙХГҮЙ** | Бодит route нь **`/health`** ([`api/app.js`](api/app.js)). SPA fallback нь `/api` ба `/health`-ээс бусад БҮХ замд `index.html` буцаадаг тул байхгүй файл (`/privacy.html` г.м.) ч **200 + index.html** буцаана — "200 ирлээ" нь файл байгаа гэсэн үг БИШ. Байгаа эсэхийг **хэмжээ/агуулгаар** шалга |
 
 ---
 
-## 15. Одоогийн төлөв (2026-12-01)
+## 15. Одоогийн төлөв (2026-12-03)
 
-- Серверт 4 pm2 процесс online, домейн амьд.
+- **Railway дээр 4 pm2 процесс online, `https://yourfinance.up.railway.app` амьд.**
+- **★ ШИЛЖИЛТ: AWS EC2 → Railway (✅ LIVE 2026-12-03):**
+  AWS EC2 2026-12-09-д зогсох тул production Railway-ийн **нэг service** руу шилжив
+  (Dockerfile + `pm2-runtime` + `/data` volume). Шинэ файлууд: [`Dockerfile`](Dockerfile),
+  [`docker-entrypoint.sh`](docker-entrypoint.sh), [`.dockerignore`](.dockerignore),
+  [`railway.json`](railway.json),
+  [`scripts/railway-env-bundle.mjs`](scripts/railway-env-bundle.mjs).
+  **Аппын код өөрчлөгдөөгүй** — env override болон `0.0.0.0` bind аль хэдийн байсан тул
+  AWS-тай 100% backward compatible. Өгөгдөл алдагдал **0**: `transactions` 1386,
+  `listener` 1442, sha256 нь AWS → PC → volume гинжин дагуу бүхэлдээ таарсан,
+  `integrity_check`/`foreign_key_check` хоёулаа цэвэр. Хуучин домейн
+  `golomt-fin.duckdns.org` нь AWS рүү чиглэсэн хэвээр, pm2 зогссон — **rollback-ийн зам**
+  (§10.4). **Нээлттэй ажлууд:** `dashboard/public/privacy.html` + `terms.html` БАЙХГҮЙ
+  (Google OAuth verification-д шаардагдана), Railway volume backup стратеги
+  (`maxBackupsCount: 0`), `railway config migrate` 2027-01-01-ээс өмнө, trial → paid plan,
+  volume дээрх `/rt-test.bin` цэвэрлэх.
 - **★ СҮҮЛИЙН АЖИЛ — НЭГДСЭН ВАЛЮТЫН МОДЕЛЬ: MNT / USD / EUR (022)
   (✅ DEPLOY ХИЙГДСЭН / LIVE 2026-12-01):**
   Сайт даяар нэг тогтсон валютын загвар. Дүн бүр ӨӨРИЙН эх валютаараа
