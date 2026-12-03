@@ -1,0 +1,66 @@
+# ============================================================
+#  .dockerignore — build context-д ЮУ ОРОХГҮЙ
+#
+#  ЗОРИЛГО: (1) нууц утга image-д ХЭЗЭЭ Ч орохгүй, (2) build context
+#  жижиг байж Railway дээрх build хурдан байх, (3) host дээрх
+#  node_modules (Windows binary) container-ийн Linux node_modules-ийг
+#  дарж бичихгүй байх.
+#
+#  ⚠️ dist-ийг ЗОРИУД хасав — dashboard/dist нь Dockerfile-ийн build
+#  stage дотор ШИНЭЭР build хийгдэнэ (host дээрх хуучин dist орохгүй).
+#  ⚠️ .env* бүгд хасагдсан — нууц утга зөвхөн runtime-д
+#  APP_ENV_BUNDLE_B64-ээс ирнэ (docker-entrypoint.sh).
+# ============================================================
+
+# Node
+**/node_modules
+npm-debug.log*
+
+# Build гаралт (build stage дотор дахин үүснэ)
+**/dist
+**/build
+
+# Нууц утга / OAuth
+.env
+.env.*
+**/.env
+**/.env.*
+credentials.json
+client_secret*.json
+token*.json
+*.pem
+*.key
+*.local.env
+deploy/.deploy.local.env
+
+# Өгөгдлийн сан (Railway-д /data volume дээр)
+data/
+**/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+backups/
+*.sqlite.gz
+
+# Bot-ийн төлөв (Railway-д /data дээр)
+**/.bot-state.json
+
+# Лог
+logs/
+**/logs/
+*.log
+
+# Git / IDE / OS
+.git
+.gitignore
+.github
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Хувийн гаралт / том хавсралт
+**/transactions-export.json
+**/descriptions-summary.csv
+*.zip
